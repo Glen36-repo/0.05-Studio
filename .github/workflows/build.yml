@@ -56,7 +56,11 @@ jobs:
         run: |
           $v = (Get-Content VERSION).Trim()
           $exe = (Resolve-Path "build\StudioMix_artefacts\Release\0.05 Studio Mix Live.exe").Path
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "/DAppVersion=$v" "/DExe=$exe" installer\studio-mix.iss
+          $w = Join-Path $env:RUNNER_TEMP "webview2.exe"
+          Invoke-WebRequest "https://go.microsoft.com/fwlink/p/?LinkId=2124703" -OutFile $w
+          $sig = Get-AuthenticodeSignature $w
+          if ($sig.Status -ne "Valid" -or $sig.SignerCertificate.Subject -notmatch "O=Microsoft Corporation") { throw "that isn't Microsoft's WebView2 installer" }
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "/DAppVersion=$v" "/DExe=$exe" "/DWebView=$w" installer\studio-mix.iss
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
           ./installer/try.ps1 -Setup "dist\0.05-Studio-Mix-Live-Setup-$v.exe"
       - uses: actions/upload-artifact@v4

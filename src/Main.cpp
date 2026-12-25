@@ -12,13 +12,14 @@ constexpr auto settingsPlace = File::userApplicationDataDirectory;
 #endif
 
 // The mixer's window. On Windows the screen is shown inside it; elsewhere it's opened in a browser.
-class MainWindow : public juce::DocumentWindow
+class MainWindow : public juce::DocumentWindow, private juce::Timer
 {
 public:
-    MainWindow (Mixer& m, const String& url, const File& folder)
-        : DocumentWindow ("0.05 Studio Mix Live", juce::Colour (0xff08080b), allButtons), mixer (m)
+    MainWindow (Mixer& m, const Server& s, const File& folder)
+        : DocumentWindow ("0.05 Studio Mix Live", juce::Colour (0xff08080b), allButtons), mixer (m), server (s), url ("http://127.0.0.1:" + String (s.port()) + "/")
     {
         setUsingNativeTitleBar (true);
+        setResizable (true, false);
        #if JUCE_WEB_BROWSER
         const auto o = juce::WebBrowserComponent::Options().withBackend (juce::WebBrowserComponent::Options::Backend::webview2).withKeepPageLoadedWhenBrowserIsHidden()
             .withWinWebView2Options (juce::WebBrowserComponent::Options::WinWebView2().withUserDataFolder (folder.getChildFile ("window")).withBackgroundColour (juce::Colour (0xff08080b)).withStatusBarDisabled().withBuiltInErrorPageDisabled());
@@ -26,23 +27,17 @@ public:
         {
             auto* b = new juce::WebBrowserComponent (o);
             setContentOwned (b, false);
-            b->goToURL (url);
+            b->goToURL (url + "?window");
+            setResizeLimits (1100, 640, 10000, 10000);
+            centreWithSize (1440, 900);
+            setFullScreen (true);
+            setVisible (true);
+            startTimer (12000);
+            return;
         }
-        else
        #endif
-        {
-            juce::ignoreUnused (folder);
-            auto* t = new juce::TextButton ("Open the mixer in a browser");
-            t->onClick = [url] { juce::URL (url).launchInDefaultBrowser(); };
-            t->setSize (420, 120);
-            setContentOwned (t, true);
-        }
-        setResizable (true, false);
-        setResizeLimits (1100, 640, 10000, 10000);
-        centreWithSize (1440, 900);
-       #if JUCE_WINDOWS
-        setFullScreen (true);
-       #endif
+        juce::ignoreUnused (folder);
+        cantShow ("This PC is missing Microsoft's WebView2, which draws the mixer in this window.");
         setVisible (true);
     }
     void closeButtonPressed() override
@@ -53,7 +48,35 @@ public:
             [] (int r) { if (r == 1) juce::JUCEApplication::getInstance()->systemRequestedQuit(); });
     }
 private:
+    // The mixer should have shown up by now. An empty box is no use to anyone, so say what to do.
+    void timerCallback() override { stopTimer(); if (server.inWindow() == 0) cantShow ("The mixer didn't load in this window."); }
+
+    struct Help : juce::Component
+    {
+        Help (const String& why, const String& url)
+        {
+            text.setText (why + "\n\nGet WebView2 from Microsoft, install it, then open this program again. Until then, the mixer works in a browser. Keep this window open: it's what makes the sound.", juce::dontSendNotification);
+            text.setFont (juce::FontOptions (17.0f));
+            text.setJustificationType (juce::Justification::topLeft);
+            get.onClick = [] { juce::URL ("https://go.microsoft.com/fwlink/p/?LinkId=2124703").launchInDefaultBrowser(); };
+            open.onClick = [url] { juce::URL (url).launchInDefaultBrowser(); };
+            for (auto* c : std::initializer_list<juce::Component*> { &text, &get, &open }) addAndMakeVisible (c);
+            setSize (620, 260);
+        }
+        void resized() override { auto r = getLocalBounds().reduced (24); auto b = r.removeFromBottom (52); get.setBounds (b.removeFromLeft (b.getWidth() / 2).withTrimmedRight (6)); open.setBounds (b.withTrimmedLeft (6)); text.setBounds (r); }
+        juce::Label text;
+        juce::TextButton get { "Get WebView2" }, open { "Open in a browser" };
+    };
+    void cantShow (const String& why)
+    {
+        if (isFullScreen()) setFullScreen (false);
+        setResizeLimits (300, 200, 10000, 10000);
+        setContentOwned (new Help (why, url), true);
+        centreWithSize (getWidth(), getHeight());
+    }
     Mixer& mixer;
+    const Server& server;
+    const String url;
 };
 
 class App : public juce::JUCEApplication
@@ -90,7 +113,7 @@ public:
         const auto port = after ("--port");
         server = std::make_unique<Server> (*mixer, port.isEmpty() ? 8775 : port.getIntValue(), web.isEmpty() ? File() : File::getCurrentWorkingDirectory().getChildFile (web));
         folder.getChildFile ("port.txt").replaceWithText (String (server->port()));
-        if (! a.contains ("--no-window")) window = std::make_unique<MainWindow> (*mixer, "http://127.0.0.1:" + String (server->port()) + "/", folder);
+        if (! a.contains ("--no-window")) window = std::make_unique<MainWindow> (*mixer, *server, folder);
     }
     void systemRequestedQuit() override { quit(); }
     void shutdown() override { window = nullptr; server = nullptr; mixer = nullptr; }

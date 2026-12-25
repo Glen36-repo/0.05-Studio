@@ -52,7 +52,7 @@ Server::Server (Mixer& m, int port, juce::File folder) : mixer (m)
     http.set_keep_alive_max_count (100000);
     http.set_tcp_nodelay (true);
 
-    http.Get ("/api/state", [this] (auto&, auto& r) { auto s = mixer.state(); s.getDynamicObject()->setProperty ("screens", screens.load()); auto a = addresses(); if ((bool) s["pretend"]) a.append ("127.0.0.1"); s.getDynamicObject()->setProperty ("addresses", a); json (r, s); });
+    http.Get ("/api/state", [this] (auto&, auto& r) { auto s = mixer.state(); s.getDynamicObject()->setProperty ("screens", screens.load()); s.getDynamicObject()->setProperty ("inWindow", windowed.load()); auto a = addresses(); if ((bool) s["pretend"]) a.append ("127.0.0.1"); s.getDynamicObject()->setProperty ("addresses", a); json (r, s); });
     http.Get ("/api/meters", [this] (auto&, auto& r) { json (r, mixer.meters()); });
     http.Get ("/api/plugins", [this] (auto&, auto& r) { json (r, mixer.pluginList()); });
     http.Post ("/api/set", [this] (auto& q, auto& r)
@@ -69,6 +69,7 @@ Server::Server (Mixer& m, int port, juce::File folder) : mixer (m)
     {
         String name = q.matches[1].str();
         if (name == "app.js") ++screens;
+        if (name.isEmpty() && q.has_param ("window")) ++windowed;
         if (name.isEmpty()) name = "index.html";
         const char* type = name.endsWith (".html") ? "text/html; charset=utf-8" : name.endsWith (".css") ? "text/css" : name.endsWith (".js") ? "text/javascript" : name.endsWith (".woff2") ? "font/woff2" : "application/octet-stream";
         r.set_header ("Cache-Control", "no-store");

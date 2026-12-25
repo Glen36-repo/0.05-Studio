@@ -3,10 +3,11 @@ param([Parameter(Mandatory)] [string] $Setup)
 $ErrorActionPreference = "Stop"
 $app = Join-Path $env:ProgramFiles "0.05 Studio Mix Live"
 $exe = Join-Path $app "0.05 Studio Mix Live.exe"
-$p = Start-Process $Setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
+$p = Start-Process $Setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=$env:TEMP\studio-setup.log" -Wait -PassThru
 if ($p.ExitCode -ne 0) { throw "install failed ($($p.ExitCode))" }
 if (-not (Test-Path $exe)) { throw "the program is missing" }
 if (-not (Get-NetFirewallRule -DisplayName "0.05 Studio Mix Live" -ErrorAction SilentlyContinue)) { throw "no firewall rule for the phones" }
+Get-Content "$env:TEMP\studio-setup.log" | Select-String "WebView2 is" | Select-Object -First 1
 Write-Host "Installed"
 
 $data = Join-Path $env:TEMP "studio-try"
@@ -15,10 +16,10 @@ $s = $null
 foreach ($i in 1..60) {
   Start-Sleep 1
   try { $s = Invoke-RestMethod http://127.0.0.1:8795/api/state } catch { continue }
-  if ($s.screens -ge 1) { break }
+  if ($s.inWindow -ge 1) { break }
 }
 if (-not $s) { throw "it didn't open" }
-if ($s.screens -lt 1) { throw "the window opened but the screen didn't load in it" }
+if ($s.inWindow -lt 1) { throw "the window opened but the screen didn't load in it" }
 Start-Sleep 3
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $r = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds

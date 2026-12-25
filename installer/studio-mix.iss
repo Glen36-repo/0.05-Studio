@@ -29,6 +29,8 @@ Name: "firewall"; Description: "Let the band's phones through Windows Firewall (
 
 [Files]
 Source: "{#Exe}"; DestDir: "{app}"; Flags: ignoreversion
+; Microsoft's own small installer for WebView2, which draws the mixer in the window. Only used if this PC doesn't have it.
+Source: "{#WebView}"; DestDir: "{tmp}"; DestName: "webview2.exe"; Flags: deleteafterinstall; Check: NeedsWebView
 
 [Icons]
 Name: "{group}\0.05 Studio Mix Live"; Filename: "{app}\0.05 Studio Mix Live.exe"
@@ -37,6 +39,7 @@ Name: "{group}\Uninstall 0.05 Studio Mix Live"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\0.05 Studio Mix Live"; Filename: "{app}\0.05 Studio Mix Live.exe"; Tasks: desktopicon
 
 [Run]
+Filename: "{tmp}\webview2.exe"; Parameters: "/silent /install"; StatusMsg: "Getting WebView2 from Microsoft (needs the internet)..."; Check: NeedsWebView
 ; remove first, so reinstalling doesn't leave two
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""0.05 Studio Mix Live"""; Flags: runhidden; Tasks: firewall
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""0.05 Studio Mix Live"" dir=in action=allow protocol=TCP localport=8776-8785 remoteip=localsubnet program=""{app}\0.05 Studio Mix Live.exe"" enable=yes profile=any"; Flags: runhidden; StatusMsg: "Letting the band's phones through the firewall..."; Tasks: firewall
@@ -44,3 +47,16 @@ Filename: "{app}\0.05 Studio Mix Live.exe"; Description: "Open 0.05 Studio Mix L
 
 [UninstallRun]
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""0.05 Studio Mix Live"""; Flags: runhidden; RunOnceId: "firewall"
+
+[Code]
+function Has(Root: Integer; Key: String): Boolean;
+var V: String;
+begin
+  Result := RegQueryStringValue(Root, Key + '\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv', V) and (V <> '') and (V <> '0.0.0.0');
+end;
+
+function NeedsWebView: Boolean;
+begin
+  Result := not (Has(HKLM, 'SOFTWARE\WOW6432Node') or Has(HKLM, 'SOFTWARE') or Has(HKCU, 'Software'));
+  if Result then Log('WebView2 is missing') else Log('WebView2 is here');
+end;

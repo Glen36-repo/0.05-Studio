@@ -64,7 +64,7 @@ def test_a_plugins_own_window_shows_over_the_mixer(tmp_path, scanned):  # noqa: 
     os.symlink(scanned[1], tmp_path / "plugins", target_is_directory=True)
     a = App(data, window=True)
     try:
-        assert a.wait(lambda: a.state()["screens"] >= 1, 40)
+        assert a.wait(lambda: a.state()["inWindow"] >= 1, 40)
         time.sleep(3)
         r = a.ok("addPlugin", id="ch1", plugin=a.plugin("Test Kit"))
         a.ok("openPlugin", id=r["slot"])
@@ -128,3 +128,80 @@ def test_a_plugins_own_window_shows_over_the_mixer(tmp_path, scanned):  # noqa: 
         assert stack()[0][0] == "Test Kit", stack()
     finally:
         a.kill()
+
+
+def test_a_plugins_window_shows_over_the_mixer_in_a_browser(app):  # noqa: F811
+    """How Glen had it on 25/12/2026: the mixer in a browser, which Windows sees as a different program."""
+    import ctypes
+    from ctypes import wintypes
+    sync = pytest.importorskip("playwright.sync_api")
+    user = ctypes.windll.user32
+    user.WindowFromPoint.argtypes, user.WindowFromPoint.restype = [wintypes.POINT], wintypes.HWND
+    user.GetAncestor.restype = wintypes.HWND
+
+    def windows():
+        found = []
+
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def each(h, _):
+            text, kind = ctypes.create_unicode_buffer(200), ctypes.create_unicode_buffer(200)
+            user.GetWindowTextW(h, text, 200)
+            user.GetClassNameW(h, kind, 200)
+            if user.IsWindowVisible(h):
+                found.append((h, text.value, kind.value))
+            return True
+
+        user.EnumWindows(each, 0)
+        return found
+
+    def can_be_seen():
+        """Whether the plugin's window is what's really on the screen where it sits."""
+        h = next((w[0] for w in windows() if "Test Kit" in w[1]), None)
+        box = wintypes.RECT()
+        if h is None or not user.GetWindowRect(h, ctypes.byref(box)):
+            return False
+        at = user.WindowFromPoint(wintypes.POINT((box.left + box.right) // 2, (box.top + box.bottom) // 2))
+        return user.GetAncestor(at, 2) == h
+
+    for h, _, kind in windows():                        # the build machine's own terminal is in the way
+        if "CASCADIA" in kind or "ConsoleWindow" in kind:
+            user.ShowWindow(h, 6)
+    with sync.sync_playwright() as p:
+        b = p.chromium.launch(headless=False, args=["--start-maximized"])
+        pg = b.new_context(no_viewport=True).new_page()
+        pg.goto(app.url)
+        pg.wait_for_selector(".strip")
+
+        def click(sel):                                 # with the real mouse
+            x, y = pg.evaluate("""(q) => { const e = document.querySelector(q); e.scrollIntoView({ block: 'center', inline: 'center' }); const r = e.getBoundingClientRect();
+                return [window.screenX + (outerWidth - innerWidth) / 2 + r.x + r.width / 2, window.screenY + (outerHeight - innerHeight) + r.y + r.height / 2].map(Math.round) }""", sel)
+            user.SetCursorPos(x, y)
+            time.sleep(0.1)
+            user.mouse_event(2, 0, 0, 0, 0)
+            user.mouse_event(4, 0, 0, 0, 0)
+            time.sleep(1)
+
+        r = app.ok("addPlugin", id="ch1", plugin=app.plugin("Test Kit"))
+        pg.wait_for_selector(".strip [data-window]")
+        click("nav [data-view=Rack]")
+        pg.wait_for_selector(".card .open")
+        click(".card .open")
+        assert app.strip("ch1")["plugins"][0]["open"], "the click missed"
+        assert can_be_seen(), windows()
+        click(".logo")
+        assert can_be_seen(), "it went behind the browser"
+        h = next(w[0] for w in windows() if "Test Kit" in w[1])
+        user.SetWindowPos(h, -2, 0, 0, 0, 0, 0x13)      # behind the lot
+        user.SetWindowPos(h, 1, 0, 0, 0, 0, 0x13)
+        click(".logo")
+        assert not can_be_seen()
+        click(".card .open")
+        try:
+            from PIL import ImageGrab
+            os.makedirs("dist", exist_ok=True)
+            ImageGrab.grab().convert("RGB").save("dist/plugin.jpg", quality=60)
+        except Exception as e:
+            print("no picture:", e)
+        assert can_be_seen(), windows()
+        b.close()
+    app.ok("removePlugin", id=r["slot"])

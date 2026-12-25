@@ -1,7 +1,8 @@
 # Changes
 
 ## 0.2.1
-- Bring to front works. Windows was refusing it after a click on the mixer.
+- Bring to front works, from the mixer's window or a browser. Windows was refusing it after a click.
+- The installer adds Microsoft's WebView2 if the PC doesn't have it. Without it the program's window was an empty box and the mixer only opened in a browser. The window now says so if it can't show the mixer.
 - Tap a plugin's name on the Mix screen, or on its card in the Rack, to open the plugin's own window.
 - The scroll wheel moves the fader, pan, slider or knob it's over: half a dB a click, 0.1 with Shift. Scrolling a page doesn't move faders it passes.
 
