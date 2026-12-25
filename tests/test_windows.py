@@ -69,26 +69,62 @@ def test_a_plugins_own_window_shows_over_the_mixer(tmp_path, scanned):  # noqa: 
         r = a.ok("addPlugin", id="ch1", plugin=a.plugin("Test Kit"))
         a.ok("openPlugin", id=r["slot"])
         time.sleep(3)
-        user, found = ctypes.windll.user32, []
+        r2 = a.ok("addPlugin", id="ch2", plugin=a.plugin("Test Stereo"))
+        a.ok("openPlugin", id=r2["slot"])
+        time.sleep(1)
+        user = ctypes.windll.user32
 
-        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-        def each(h, _):                                 # comes front to back
-            text = ctypes.create_unicode_buffer(200)
-            user.GetWindowTextW(h, text, 200)
-            if user.IsWindowVisible(h) and ("STEW" in text.value or "Studio Mix Live" in text.value):
-                box = wintypes.RECT()
-                user.GetWindowRect(h, ctypes.byref(box))
-                found.append((text.value, box.left, box.top, box.right - box.left, box.bottom - box.top))
-            return True
+        def stack():
+            """The program's windows, front to back: what each is, where, and its handle."""
+            found = []
 
-        user.EnumWindows(each, 0)
+            @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+            def each(h, _):
+                text = ctypes.create_unicode_buffer(200)
+                user.GetWindowTextW(h, text, 200)
+                name = next((n for n in ("Test Kit", "Test Stereo", "Studio Mix Live") if n in text.value), None)
+                if user.IsWindowVisible(h) and name:
+                    box = wintypes.RECT()
+                    user.GetWindowRect(h, ctypes.byref(box))
+                    found.append((name, box.left, box.top, box.right - box.left, box.bottom - box.top, h))
+                return True
+
+            user.EnumWindows(each, 0)
+            return found
+
+        def click_the_mixer():                          # a real click, which lands in Edge's process, as Glen's does
+            user.SetCursorPos(user.GetSystemMetrics(0) - 60, user.GetSystemMetrics(1) // 2)
+            user.mouse_event(2, 0, 0, 0, 0)
+            user.mouse_event(4, 0, 0, 0, 0)
+            time.sleep(0.5)
+
+        found = stack()
         os.makedirs("dist", exist_ok=True)
         try:
             from PIL import ImageGrab
             ImageGrab.grab().convert("RGB").save("dist/plugin.jpg", quality=60)
         except Exception as e:                          # only a picture for looking at
             print("no picture:", e)
-        assert len(found) == 2 and "Test Kit" in found[0][0], found
-        assert found[0][1] >= 0 and found[0][2] >= 0 and found[0][3] > 150 and found[0][4] > 80, found
+        assert [f[0] for f in found] == ["Test Stereo", "Test Kit", "Studio Mix Live"], found
+        assert all(f[1] >= 0 and f[2] >= 0 and f[3] > 150 and f[4] > 80 for f in found[:2]), found
+        for slot, name in ((r, "Test Kit"), (r2, "Test Stereo"), (r, "Test Kit")):
+            click_the_mixer()
+            a.ok("openPlugin", id=slot["slot"])
+            time.sleep(0.5)
+            assert stack()[0][0] == name, stack()
+        # left somewhere it can't be seen, or behind everything
+        kit = next(f[5] for f in stack() if f[0] == "Test Kit")
+        user.SetWindowPos(kit, -2, -5000, -5000, 0, 0, 1)
+        user.SetWindowPos(kit, 1, 0, 0, 0, 0, 3)
+        click_the_mixer()
+        a.ok("openPlugin", id=r["slot"])
+        time.sleep(0.5)
+        top = stack()[0]
+        assert top[0] == "Test Kit" and top[1] >= 0 and top[2] >= 0, stack()
+        # its X closes it, and it opens again
+        user.PostMessageW(kit, 0x0010, 0, 0)
+        assert a.wait(lambda: not a.strip("ch1")["plugins"][0]["open"], 5)
+        a.ok("openPlugin", id=r["slot"])
+        assert stack()[0][0] == "Test Kit", stack()
     finally:
         a.kill()

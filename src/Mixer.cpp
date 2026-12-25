@@ -1,5 +1,6 @@
 #include "Mixer.h"
 #include "Pretend.h"
+#include "Front.h"
 #include "Json.h"
 using juce::File; using juce::String; using juce::var; using juce::Array; using juce::MemoryBlock;
 using namespace json;
@@ -32,15 +33,33 @@ public:
         const bool sizes = ed->isResizable();
         setContentOwned (ed, true);
         setResizable (sizes, false);
-        setTopLeftPosition (120 + 36 * (nth % 8), 90 + 36 * (nth % 8));
         setAlwaysOnTop (true);                  // so it doesn't vanish behind the mixer
+        const auto area = nearMixer();
+        setBounds (getBounds().withPosition (area.getPosition().translated (120 + 36 * (nth % 8), 60 + 36 * (nth % 8))).constrainedWithin (area));
         setVisible (true);
-        if (auto* d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())     // all of it on the screen, title bar included
-            setBounds (getBounds().constrainedWithin (d->userArea.reduced (0, 40)));
-        toFront (true);
+        show();
     }
     void closeButtonPressed() override { juce::MessageManager::callAsync (onClose); }
+    void show()
+    {
+        // back where it can be seen, if it was left on a screen that's gone or dragged nearly all the way off
+        const auto title = getBounds().withHeight (40).reduced (30, 0);
+        bool seen = false;
+        for (auto& d : juce::Desktop::getInstance().getDisplays().displays) seen = seen || d.userArea.getIntersection (title).getWidth() > 60;
+        if (! seen) { const auto area = nearMixer(); setBounds (getBounds().withCentre (area.getCentre()).constrainedWithin (area)); }
+        bringForward (*this);
+    }
 private:
+    // the screen the mixer is on
+    static juce::Rectangle<int> nearMixer()
+    {
+        const auto& all = juce::Desktop::getInstance().getDisplays();
+        const juce::Displays::Display* d = all.getPrimaryDisplay();
+        for (int i = 0; i < juce::TopLevelWindow::getNumTopLevelWindows(); ++i)
+            if (auto* w = juce::TopLevelWindow::getTopLevelWindow (i); w->isVisible() && dynamic_cast<PluginWindow*> (w) == nullptr) d = all.getDisplayForRect (w->getScreenBounds());
+        return d != nullptr ? d->userArea.withTrimmedTop (40) : juce::Rectangle<int> (0, 40, 1280, 700);
+    }
+
     std::function<void()> onClose;
 };
 }
@@ -815,7 +834,7 @@ var Mixer::act (const var& w)
         if (what == "openPlugin")
         {
             if (! p->working()) return fail (p->desc.name + " isn't working. Try it again first.");
-            if (windows.count (id)) { windows[id]->toFront (true); return good(); }
+            if (windows.count (id)) { static_cast<PluginWindow*> (windows[id].get())->show(); return good(); }
             windows[id] = std::make_unique<PluginWindow> (p->desc.name + "  |  " + s->name, *p->inst, (int) windows.size(), [this, id] { if (auto x = slot (id)) x->stale = true; closeWindow (id); ++rev; });
             { const juce::ScopedLock l (lock); openIds.add (id); }
             ++rev;

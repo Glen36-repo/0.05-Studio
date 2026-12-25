@@ -27,7 +27,7 @@ file(GLOB WEB_FILES CONFIGURE_DEPENDS web/*)
 juce_add_binary_data(WebData HEADER_NAME WebData.h NAMESPACE web SOURCES ${WEB_FILES})
 set_target_properties(WebData PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
-set(CORE src/Engine.cpp src/Mixer.cpp src/Auto.cpp src/Plugins.cpp src/Soundcheck.cpp src/Tape.cpp)
+set(CORE src/Engine.cpp src/Mixer.cpp src/Front.cpp src/Auto.cpp src/Plugins.cpp src/Soundcheck.cpp src/Tape.cpp)
 set(COMMON_DEFS JUCE_PLUGINHOST_VST3=1 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0
   JUCE_REPORT_APP_USAGE=0 JUCE_MODAL_LOOPS_PERMITTED=0 JUCE_STRICT_REFCOUNTEDPOINTER=1)
 set(JUCE_LIBS juce::juce_audio_devices juce::juce_audio_formats juce::juce_audio_processors juce::juce_gui_extra)
