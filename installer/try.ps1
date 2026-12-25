@@ -1,0 +1,36 @@
+# Install the finished setup file for real, open the window, check the screen loads inside it, uninstall. For the build machine only.
+param([Parameter(Mandatory)] [string] $Setup)
+$ErrorActionPreference = "Stop"
+$app = Join-Path $env:ProgramFiles "0.05 Studio Mix Live"
+$exe = Join-Path $app "0.05 Studio Mix Live.exe"
+$p = Start-Process $Setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
+if ($p.ExitCode -ne 0) { throw "install failed ($($p.ExitCode))" }
+if (-not (Test-Path $exe)) { throw "the program is missing" }
+Write-Host "Installed"
+
+$data = Join-Path $env:TEMP "studio-try"
+$bg = Start-Process $exe -PassThru -ArgumentList "--pretend", "--port", "8795", "--data", "`"$data`""
+$s = $null
+foreach ($i in 1..60) {
+  Start-Sleep 1
+  try { $s = Invoke-RestMethod http://127.0.0.1:8795/api/state } catch { continue }
+  if ($s.screens -ge 1) { break }
+}
+if (-not $s) { throw "it didn't open" }
+if ($s.screens -lt 1) { throw "the window opened but the screen didn't load in it" }
+Start-Sleep 3
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+$r = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+$b = New-Object System.Drawing.Bitmap $r.Width, $r.Height
+[System.Drawing.Graphics]::FromImage($b).CopyFromScreen(0, 0, 0, 0, $b.Size)
+New-Item -ItemType Directory -Force dist | Out-Null
+$b.Save((Join-Path (Get-Location) "dist\window.png"))
+if (-not $bg.CloseMainWindow()) { throw "no window to close" }
+if (-not $bg.WaitForExit(15000)) { throw "it didn't close" }
+if (-not (Test-Path (Join-Path $data "session.json"))) { throw "it didn't save on closing" }
+Write-Host "Window opened with the screen in it, closed and saved"
+
+$p = Start-Process (Join-Path $app "unins000.exe") -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
+Start-Sleep 3
+if (Test-Path $exe) { throw "uninstall left the program behind" }
+Write-Host "Uninstalled cleanly"

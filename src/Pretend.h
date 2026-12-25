@@ -1,0 +1,74 @@
+// A pretend Studio 192 with a made-up band playing into it, for trying things without the real one.
+#pragma once
+#include <juce_audio_devices/juce_audio_devices.h>
+
+class PretendCard : public juce::AudioIODevice, private juce::Thread
+{
+public:
+    PretendCard() : AudioIODevice ("Pretend Studio 192", "Pretend"), Thread ("pretend card") {}
+    ~PretendCard() override { close(); }
+    static constexpr int ins = 26, outs = 32;
+    juce::StringArray names (const char* what, int n) const { juce::StringArray a; for (int i = 1; i <= n; ++i) a.add (juce::String (what) + " " + juce::String (i)); return a; }
+    juce::StringArray getOutputChannelNames() override { return names ("Line Out", outs); }
+    juce::StringArray getInputChannelNames() override { return names ("Mic/Line", ins); }
+    juce::Array<double> getAvailableSampleRates() override { return { 44100.0, 48000.0, 96000.0 }; }
+    juce::Array<int> getAvailableBufferSizes() override { return { 16, 32, 64, 128, 256, 512 }; }
+    int getDefaultBufferSize() override { return 128; }
+    juce::String open (const juce::BigInteger&, const juce::BigInteger&, double r, int b) override { rate = r > 0 ? r : 48000; size = b > 0 ? b : 128; opened = true; return {}; }
+    void close() override { stop(); opened = false; }
+    bool isOpen() override { return opened; }
+    void start (juce::AudioIODeviceCallback* c) override { if (c == nullptr) return; stop(); cb = c; cb->audioDeviceAboutToStart (this); startThread (Priority::highest); }
+    void stop() override { stopThread (2000); if (auto* c = std::exchange (cb, nullptr)) c->audioDeviceStopped(); }
+    bool isPlaying() override { return isThreadRunning(); }
+    juce::String getLastError() override { return {}; }
+    int getCurrentBufferSizeSamples() override { return size; }
+    double getCurrentSampleRate() override { return rate; }
+    int getCurrentBitDepth() override { return 24; }
+    juce::BigInteger getActiveOutputChannels() const override { juce::BigInteger b; b.setRange (0, outs, true); return b; }
+    juce::BigInteger getActiveInputChannels() const override { juce::BigInteger b; b.setRange (0, ins, true); return b; }
+    int getOutputLatencyInSamples() override { return size + 96; }
+    int getInputLatencyInSamples() override { return size + 96; }
+
+private:
+    void run() override
+    {
+        juce::AudioBuffer<float> in (ins, size), out (outs, size);
+        juce::Random rnd (5);
+        double t = 0, next = juce::Time::getMillisecondCounterHiRes();
+        while (! threadShouldExit())
+        {
+            for (int i = 0; i < size; ++i, t += 1 / rate)
+            {
+                const double tau = juce::MathConstants<double>::twoPi, beat = std::fmod (t, 0.5), bar = std::fmod (t, 8.0);
+                auto tone = [&] (double hz, double level) { return level * (std::sin (tau * hz * t) + 0.4 * std::sin (tau * hz * 2 * t) + 0.2 * std::sin (tau * hz * 3 * t)); };
+                const double sing = 0.6 + 0.4 * std::sin (tau * 0.4 * t), pluck = std::exp (-beat * 3), kick = std::exp (-std::fmod (t, 1.0) * 14), snare = std::exp (-std::fmod (t + 0.5, 1.0) * 20);
+                const double hiss = rnd.nextDouble() * 2 - 1;
+                const double s[8] = { tone (220 + 3 * std::sin (tau * 5 * t), bar < 6 ? 0.10 * sing : 0.0005), tone (262, bar > 2 ? 0.07 * sing : 0.0005), tone (330, bar > 3 ? 0.06 * sing : 0.0005),
+                                      tone (196, 0.12 * pluck), tone (147, 0.10 * pluck), tone (55, 0.16 * pluck),
+                                      std::sin (tau * 60 * t) * 0.4 * kick + hiss * 0.15 * snare, std::sin (tau * 60 * t) * 0.4 * kick + hiss * 0.12 * snare };
+                for (int c = 0; c < ins; ++c) in.setSample (c, i, c < 8 ? (float) (s[c] + hiss * 0.0003) : 0.0f);
+            }
+            cb->audioDeviceIOCallbackWithContext (in.getArrayOfReadPointers(), ins, out.getArrayOfWritePointers(), outs, size, {});
+            next += 1000.0 * size / rate;
+            const double left = next - juce::Time::getMillisecondCounterHiRes();
+            if (left > 1) sleep ((int) left);
+            else if (left < -200) next = juce::Time::getMillisecondCounterHiRes();
+        }
+    }
+    double rate = 48000;
+    int size = 128;
+    bool opened = false;
+    juce::AudioIODeviceCallback* cb = nullptr;
+};
+
+class PretendType : public juce::AudioIODeviceType
+{
+public:
+    PretendType() : AudioIODeviceType ("Pretend") {}
+    void scanForDevices() override {}
+    juce::StringArray getDeviceNames (bool) const override { return { "Pretend Studio 192" }; }
+    int getDefaultDeviceIndex (bool) const override { return 0; }
+    int getIndexOfDevice (juce::AudioIODevice* d, bool) const override { return d != nullptr ? 0 : -1; }
+    bool hasSeparateInputsAndOutputs() const override { return false; }
+    juce::AudioIODevice* createDevice (const juce::String& o, const juce::String& i) override { return o.isEmpty() && i.isEmpty() ? nullptr : new PretendCard(); }
+};

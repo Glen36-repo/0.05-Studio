@@ -1,0 +1,153 @@
+// The sound: strips, plugin chains, mixes and limits. Knows nothing about files, screens or the sound card.
+// process() runs on the audio thread and never locks, waits or allocates. Everything else is called from the message thread.
+#pragma once
+#include <juce_audio_processors/juce_audio_processors.h>
+
+constexpr int maxMixes = 8, numFx = 2, maxInputs = 16, numGroups = 3;
+constexpr float offDb = -100.0f, topDb = 10.0f;
+
+// A value the screen sets and the sound glides to, so nothing clicks.
+struct Param
+{
+    explicit Param (float v = 0) : target (v), cur (v), seen (v) {}
+    std::atomic<float> target, glide { 0.03f };
+    void set (float v, float secs = 0.03f) { glide = secs; target = v; }
+    float get() const { return target; }
+    void start (float v) { target = v; cur = seen = v; } // before the audio thread knows about it
+
+    // audio thread only: the value at the start and the end of this block
+    struct Ramp { float from, to; };
+    Ramp step (double secs)
+    {
+        const float t = target;
+        if (! juce::exactlyEqual (t, seen)) { seen = t; perSec = std::abs (t - cur) / juce::jmax (0.001f, glide.load()); }
+        const float was = cur, most = perSec * (float) secs;
+        cur = std::abs (t - cur) <= most ? t : cur + (t > cur ? most : -most);
+        return { was, cur };
+    }
+private:
+    float cur, seen, perSec = 0;
+};
+
+inline float dbGain (float db) { return db <= offDb + 0.5f ? 0.0f : std::pow (10.0f, db * 0.05f); }
+
+// One plugin in a chain.
+struct Slot : private juce::AudioProcessorListener
+{
+    enum Fault { fine, crashed, badSound, tooLoud };
+    ~Slot() override;
+    juce::String id;
+    juce::PluginDescription desc;
+    std::unique_ptr<juce::AudioPluginInstance> inst;    // empty if it couldn't be loaded
+    juce::String problem;                                // why it couldn't
+    juce::MemoryBlock keptState;                         // its settings when they were last read
+    std::atomic<bool> stale { true };                    // they've changed since
+    std::atomic<bool> hold { false };                    // the audio thread leaves it alone
+    Param on { 1.0f };
+    std::atomic<int> fault { fine };
+    std::atomic<int> latency { 0 }, measured { -1 };     // samples: what it says, and what we measured
+    std::atomic<bool> changed { false };
+    juce::AudioBuffer<float> work;
+    juce::MidiBuffer midi;
+
+    bool working() const { return inst != nullptr && fault == fine; }
+    bool active() const { return working() && on.get() > 0.5f; }
+    int delay() const { return juce::jmax (latency.load(), measured.load()); }
+    void prepare (double rate, int block);
+    void take (std::unique_ptr<juce::AudioPluginInstance>);
+private:
+    void audioProcessorParameterChanged (juce::AudioProcessor*, int, float) override { stale = true; }
+    void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails& d) override { stale = true; if (d.latencyChanged) changed = true; }
+};
+
+struct Meter
+{
+    std::atomic<float> peak[2] { 0.0f, 0.0f };
+    void feed (int ch, float p, float fall) { peak[ch] = juce::jmax (p, peak[ch].load() * fall); }
+};
+
+struct Strip
+{
+    enum Kind { input, fx, main, mix };
+    Strip (Kind k, juce::String i, juce::String n) : kind (k), id (std::move (i)), name (std::move (n)), stereo (k == fx || k == main)
+    {
+        for (auto& p : send) p.start (offDb);
+        for (auto& p : fxSend) p.start (offDb);
+    }
+    const Kind kind;
+    const juce::String id;
+    juce::String name;                                   // message thread only
+    std::atomic<char> part { 'o' };                      // v vocals, g guitars, b bass, d drums, f FX, o other
+    std::atomic<int> in { -1 }, out { -1 };              // first channel on the sound card, from 0; -1 is none
+    std::atomic<bool> stereo;                            // takes or feeds two channels
+    Param trim, fader { offDb }, pan, mute, solo, dry, send[maxMixes], fxSend[numFx], ceiling { -6.0f };
+    Param duck { 1.0f };                                 // drops the strip for a moment while its chain changes
+    Meter inMeter, outMeter;
+    std::atomic<float> limiting { 1.0f };
+
+    // audio thread only
+    juce::AudioBuffer<float> buf;
+    float limit = 1.0f;
+};
+
+struct Node { std::shared_ptr<Strip> strip; std::vector<std::shared_ptr<Slot>> chain; };
+
+// Everything the audio thread needs, never changed once handed over: a change makes a new one.
+struct Graph
+{
+    std::vector<Node> inputs, fx, mixes;
+    Node main;
+    std::vector<Node*> all() { std::vector<Node*> v; for (auto* l : { &inputs, &fx, &mixes }) for (auto& n : *l) v.push_back (&n); v.push_back (&main); return v; }
+    Node* find (const juce::String& id) { for (auto* n : all()) if (n->strip->id == id) return n; return nullptr; }
+};
+
+class Engine : private juce::AudioPlayHead
+{
+public:
+    Engine();
+    ~Engine() override;
+
+    void prepare (double rate, int block);
+    void process (const float* const* in, int numIn, float* const* out, int numOut, int n);
+    void stopped() { running = false; }
+
+    const Graph& graph() const { return *mine; }
+    void setGraph (Graph);                               // swaps it in, and lets go of the old one once it's safe
+    void tidy();                                         // frees old graphs the audio thread has finished with
+    void waitForAudio();                                 // until a block has started and finished since now
+    bool isRunning() const { return running; }
+
+    double rate() const { return sampleRate; }
+    int block() const { return blockSize; }
+    juce::AudioPlayHead* playHead() { return this; }
+
+    Param sound { 0.0f };                                // 0 off, 1 on. Always starts off.
+    Param group[numGroups];                              // vocals, guitars, FX
+    std::atomic<int> soloOut { -1 }, tone { -1 };
+    std::atomic<double> bpm { 120.0 };
+    std::atomic<float> load { 0 };                       // share of the time available, 0 to 1
+    std::atomic<int> late { 0 };                         // blocks that took too long
+    std::atomic<juce::int64> blocks { 0 };
+    std::vector<std::unique_ptr<std::atomic<float>>> inputPeaks;
+
+private:
+    juce::Optional<PositionInfo> getPosition() const override;
+    void chunk (const float* const* in, int numIn, float* const* out, int numOut, int off, int n);
+    void runChain (Node&, int n);
+    void runSlot (Slot&, juce::AudioBuffer<float>&, int width, int n, float dry);
+    void toOutput (Strip&, float* const* out, int numOut, int off, int n, bool mono);
+    int groupOf (char part) const { return part == 'v' ? 0 : part == 'g' ? 1 : part == 'f' ? 2 : -1; }
+
+    std::unique_ptr<Graph> mine;                         // the newest, owned here
+    std::atomic<Graph*> live { nullptr };
+    std::vector<std::pair<std::unique_ptr<Graph>, juce::int64>> old;
+    std::atomic<bool> running { false };
+    double sampleRate = 48000;
+    int blockSize = 128;
+    float fall = 1;
+    juce::AudioBuffer<float> fxBus[numFx], mixBus, soloBus;
+    Param::Ramp groupRamp[numGroups] {}, soundRamp {};
+    double toneAt = 0, beat = 0;
+    juce::int64 samples = 0;
+    int toneLeft = 0, toneOut = -1;
+};

@@ -1,0 +1,122 @@
+// The sums, checked without a sound card, files or a screen.
+#include "../src/Engine.h"
+#include <iostream>
+
+static int bad = 0, ran = 0;
+#define CHECK(x) do { ++ran; if (! (x)) { ++bad; std::cout << "FAILED line " << __LINE__ << ": " #x "\n"; } } while (0)
+static bool near (float a, float b, float by = 0.002f) { return std::abs (a - b) < by; }
+
+struct Fake : juce::AudioPluginInstance
+{
+    std::function<float (float)> f;
+    explicit Fake (std::function<float (float)> g, bool stereo = true) : AudioPluginInstance (BusesProperties().withInput ("i", stereo ? juce::AudioChannelSet::stereo() : juce::AudioChannelSet::mono()).withOutput ("o", stereo ? juce::AudioChannelSet::stereo() : juce::AudioChannelSet::mono())), f (std::move (g)) {}
+    void processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer&) override { for (int c = 0; c < b.getNumChannels(); ++c) for (int i = 0; i < b.getNumSamples(); ++i) b.setSample (c, i, f (b.getSample (c, i))); }
+    const juce::String getName() const override { return "Fake"; }
+    void prepareToPlay (double, int) override {}
+    void releaseResources() override {}
+    double getTailLengthSeconds() const override { return 0; }
+    bool acceptsMidi() const override { return false; }
+    bool producesMidi() const override { return false; }
+    juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+    bool hasEditor() const override { return false; }
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram (int) override {}
+    const juce::String getProgramName (int) override { return {}; }
+    void changeProgramName (int, const juce::String&) override {}
+    void getStateInformation (juce::MemoryBlock&) override {}
+    void setStateInformation (const void*, int) override {}
+    void fillInPluginDescription (juce::PluginDescription&) const override {}
+};
+
+struct Rig
+{
+    Engine e;
+    std::shared_ptr<Strip> ch = std::make_shared<Strip> (Strip::input, "ch1", "VOX"), wide = std::make_shared<Strip> (Strip::input, "ch2", "DRUMS"),
+                           fx = std::make_shared<Strip> (Strip::fx, "fx1", "REVERB"), mix = std::make_shared<Strip> (Strip::mix, "mix1", "STEW"), main = std::make_shared<Strip> (Strip::main, "main", "MAIN");
+    juce::AudioBuffer<float> in { 8, 4096 }, out { 8, 4096 };
+    double phase = 0;
+    float level = 0.1f;
+    Rig()
+    {
+        ch->in = 0; ch->part = 'v'; wide->in = 1; wide->stereo = true; wide->part = 'd'; fx->part = 'f';
+        main->out = 0; mix->out = 2; main->ceiling.start (-1); mix->ceiling.start (-1); main->fader.start (0); mix->fader.start (0);
+        use ({});
+        e.prepare (48000, 128);
+        e.sound.start (1);
+    }
+    void use (std::vector<std::shared_ptr<Slot>> chain, std::vector<std::shared_ptr<Slot>> fxChain = {})
+    {
+        Graph g;
+        g.inputs = { { ch, std::move (chain) }, { wide, {} } }; g.fx = { { fx, std::move (fxChain) } }; g.mixes = { { mix, {} } }; g.main = { main, {} };
+        e.setGraph (std::move (g));
+    }
+    std::shared_ptr<Slot> slot (std::function<float (float)> f, bool stereo = true) { auto s = std::make_shared<Slot>(); s->take (std::make_unique<Fake> (std::move (f), stereo)); s->prepare (48000, 128); return s; }
+    // plays a 1 kHz tone into input 1 for so many blocks, and returns the peak on an output in the last one
+    void play (int blocks, int n = 128)
+    {
+        for (int b = 0; b < blocks; ++b)
+        {
+            in.clear();
+            for (int i = 0; i < n; ++i) { in.setSample (0, i, level * (float) std::sin (phase)); phase += juce::MathConstants<double>::twoPi * 1000 / 48000; }
+            e.process (in.getArrayOfReadPointers(), 8, out.getArrayOfWritePointers(), 8, n);
+            last = n;
+            for (int c = 0; c < 8; ++c) for (int i = 0; i < n; ++i) { const float v = out.getSample (c, i); if (! std::isfinite (v)) finite = false; if (c == 0) { step = juce::jmax (step, std::abs (v - prev)); prev = v; } }
+        }
+    }
+    float peak (int c) const { return out.getMagnitude (c, 0, last); }
+    int last = 0; bool finite = true; float step = 0, prev = 0;
+};
+
+int main()
+{
+    juce::ScopedJuceInitialiser_GUI gui;
+    const float root = std::sqrt (0.5f);
+    { Rig r; r.play (200); CHECK (r.peak (0) == 0); CHECK (r.peak (2) == 0); }                                   // everything starts down
+    { Rig r; r.ch->fader.set (0); r.play (200); CHECK (near (r.peak (0), 0.1f * root)); CHECK (near (r.peak (1), 0.1f * root)); CHECK (r.peak (2) == 0);
+      r.ch->pan.set (-1); r.play (200); CHECK (near (r.peak (0), 0.1f)); CHECK (r.peak (1) < 1e-6f);             // hard left is full level
+      r.ch->mute.set (1); r.play (200); CHECK (r.peak (0) < 1e-6f); }
+    { Rig r; r.ch->send[0].set (0); r.play (200); CHECK (near (r.peak (2), 0.1f)); CHECK (r.peak (0) == 0);      // a monitor doesn't need the PA fader
+      r.ch->mute.set (1); r.play (200); CHECK (r.peak (2) < 1e-6f); }
+    { Rig r; r.ch->fader.set (0); r.ch->pan.set (-1); r.ch->send[0].set (0); r.play (200); r.e.sound.set (0, 0.05f); r.play (100); CHECK (r.peak (0) == 0); CHECK (r.peak (2) == 0); }
+    { Rig r; r.level = 1; r.ch->trim.set (20); r.ch->fader.set (10); r.ch->send[0].set (10); r.main->ceiling.set (-6); r.mix->ceiling.set (-12);  // far too loud, held at the limit
+      r.play (400); CHECK (r.peak (0) <= dbGain (-6) + 1e-4f); CHECK (r.peak (2) <= dbGain (-12) + 1e-4f); CHECK (r.peak (0) > 0.4f); CHECK (r.main->limiting < 0.5f); }
+    { Rig r; r.ch->fader.set (0); r.ch->pan.set (-1); r.play (200); r.step = 0; const float tone = 0.1f * 0.1309f;          // no clicks: no step bigger than the tone's own
+      r.ch->fader.set (-100); r.play (60); CHECK (r.step < tone * 1.1f); CHECK (r.peak (0) == 0); r.step = 0; r.ch->fader.set (0); r.play (60); CHECK (r.step < tone * 1.1f); }
+    { Rig r; r.ch->fader.set (0); r.ch->pan.set (-1); r.e.group[0].set (-6.0206f); r.play (200); CHECK (near (r.peak (0), 0.05f)); }
+    { Rig r; r.ch->fader.set (0, 4); r.play (750); const float half = r.peak (0); CHECK (half > 0 && half < 0.05f); r.play (800); CHECK (near (r.peak (0), 0.1f * root)); }    // a 4 s glide takes 4 s
+
+    // plugins
+    { Rig r; auto s = r.slot ([] (float x) { return x * 2; }); r.use ({ s }); r.ch->fader.set (0); r.ch->pan.set (-1); r.play (200); CHECK (near (r.peak (0), 0.2f));
+      r.step = 0; s->on.set (0); r.play (200); CHECK (near (r.peak (0), 0.1f)); CHECK (r.step < 0.2f * 0.14f); s->on.set (1); r.ch->dry.set (1); r.play (200); CHECK (near (r.peak (0), 0.1f)); }
+    { Rig r; auto s = r.slot ([] (float x) { return x * 2; }, false); r.use ({ s }); r.ch->fader.set (0); r.ch->pan.set (-1); r.play (200); CHECK (near (r.peak (0), 0.2f)); }
+    struct Naughty { std::function<float (float)> f; int fault; };
+    for (auto& n : { Naughty { [] (float) { return std::numeric_limits<float>::quiet_NaN(); }, Slot::badSound }, Naughty { [] (float) { return std::numeric_limits<float>::infinity(); }, Slot::badSound },
+                     Naughty { [] (float) { return 50.0f; }, Slot::tooLoud }, Naughty { [] (float) -> float { throw 1; }, Slot::crashed } })
+    {
+        Rig r; bool go = false;
+        auto s = r.slot ([&] (float x) { return go ? n.f (x) : x; });
+        r.use ({ s, r.slot ([] (float x) { return x; }) }); r.ch->fader.set (0); r.ch->pan.set (-1); r.play (200); r.step = 0;
+        go = true; r.play (200);
+        CHECK (s->fault == n.fault); CHECK (s->changed); CHECK (r.finite); CHECK (near (r.peak (0), 0.1f)); CHECK (r.step < 0.1f * 0.14f);     // the singer doesn't drop out
+    }
+    { Rig r; r.ch->fader.set (0); r.ch->pan.set (-1); r.ch->fxSend[0].set (0); r.fx->fader.set (0); r.play (200); CHECK (near (r.peak (0), 0.1f));     // no plugin, no return
+      r.use ({}, { r.slot ([] (float x) { return x * 0.5f; }) }); r.play (200); CHECK (near (r.peak (0), 0.15f)); }
+
+    // a bad input, odd block sizes, missing outputs
+    { Rig r; r.ch->fader.set (0); r.play (50); for (int c = 0; c < 8; ++c) for (int i = 0; i < 128; ++i) r.in.setSample (c, i, std::numeric_limits<float>::quiet_NaN());
+      r.e.process (r.in.getArrayOfReadPointers(), 8, r.out.getArrayOfWritePointers(), 8, 128); CHECK (std::isfinite (r.peak (0))); r.play (200); CHECK (r.finite); CHECK (near (r.peak (0), 0.1f * root)); }
+    { Rig r; r.ch->fader.set (0); r.play (200); for (int n : { 1, 7, 128, 129, 1000, 4096, 64 }) r.play (3, n); r.play (50); CHECK (r.finite); CHECK (near (r.peak (0), 0.1f * root)); }
+    { Rig r; r.ch->fader.set (0); r.main->out = 7; r.mix->out = 30; r.ch->in = 40; r.play (50); CHECK (r.finite); CHECK (r.peak (7) == 0); }
+
+    // the tone for finding speakers
+    { Rig r; r.e.sound.start (0); r.e.tone = 3; r.play (200); CHECK (near (r.peak (3), 0.03f)); CHECK (r.peak (0) == 0); r.e.tone = -2; r.play (2); CHECK (r.peak (3) == 0); r.e.tone = 3; r.play (800); CHECK (r.peak (3) == 0); }
+
+    // changing the chain while it's playing, from another thread
+    { Rig r; r.ch->fader.set (0); std::atomic<bool> stop { false }; std::thread t ([&] { while (! stop) r.play (1); });
+      for (int i = 0; i < 300; ++i) { r.use (i % 2 ? std::vector<std::shared_ptr<Slot>> { r.slot ([] (float x) { return x; }) } : std::vector<std::shared_ptr<Slot>>()); r.e.waitForAudio(); r.e.tidy(); }
+      stop = true; t.join(); CHECK (r.finite); }
+
+    std::cout << ran - bad << " of " << ran << " checks passed\n";
+    return bad ? 1 : 0;
+}

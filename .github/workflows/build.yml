@@ -1,0 +1,62 @@
+name: Build and test
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["**"]
+    paths-ignore: ["**.md", "docs/**"]
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Get the window part and the installer maker
+        run: |
+          nuget install Microsoft.Web.WebView2 -Version 1.0.1901.177 -OutputDirectory packages
+          choco install innosetup --no-progress -y
+          python -m pip install -q pytest playwright
+          python -m playwright install chromium
+      - name: Build
+        shell: bash
+        run: |
+          cmake -S . -B build -A x64 -DJUCE_WEBVIEW2_PACKAGE_LOCATION="$(cygpath -m "$PWD")/packages"
+          cmake --build build --config Release --parallel
+      - name: Check the sums
+        shell: bash
+        run: ./build/EngineTests_artefacts/Release/EngineTests.exe
+      - name: Register the pretend ASIO driver
+        shell: pwsh
+        run: |
+          $dll = (Resolve-Path build\Release\fake_asio.dll).Path
+          $id = "{05050505-0505-0505-0505-050505050505}"
+          reg add "HKLM\SOFTWARE\ASIO\Studio 192 ASIO (pretend)" /v CLSID /d $id /f
+          reg add "HKLM\SOFTWARE\ASIO\Studio 192 ASIO (pretend)" /v Description /d "Studio 192 ASIO (pretend)" /f
+          reg add "HKCR\CLSID\$id\InprocServer32" /ve /d $dll /f
+          reg add "HKCR\CLSID\$id\InprocServer32" /v ThreadingModel /d Apartment /f
+      - name: Try the whole program
+        env:
+          FAKE_ASIO: "1"
+        run: python -m pytest -q tests
+      - name: Make the installer and try it
+        shell: pwsh
+        run: |
+          $v = (Get-Content VERSION).Trim()
+          $exe = (Resolve-Path "build\StudioMix_artefacts\Release\0.05 Studio Mix Live.exe").Path
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "/DAppVersion=$v" "/DExe=$exe" installer\studio-mix.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
+          ./installer/try.ps1 -Setup "dist\0.05-Studio-Mix-Live-Setup-$v.exe"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: window
+          path: dist/window.png
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-mix-live-installer
+          path: dist/0.05-Studio-Mix-Live-Setup-*.exe

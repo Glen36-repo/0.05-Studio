@@ -1,0 +1,19 @@
+// Serves the screen and passes its changes on. This PC only.
+#pragma once
+#include "Mixer.h"
+#include <httplib.h>
+#include <thread>
+
+class Server
+{
+public:
+    Server (Mixer&, int port, juce::File webFolder);    // webFolder: serve the screen from here while working on it
+    ~Server();
+    int port() const { return at; }
+private:
+    Mixer& mixer;
+    httplib::Server http;
+    std::thread thread;
+    int at = 0;
+    std::atomic<int> screens { 0 };      // times the screen has been opened
+};
