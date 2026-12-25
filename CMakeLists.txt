@@ -16,9 +16,13 @@ set(HTTPLIB_USE_BROTLI_IF_AVAILABLE OFF)
 set(HTTPLIB_USE_ZSTD_IF_AVAILABLE OFF)
 FetchContent_MakeAvailable(juce httplib)
 
+set(ON_WINDOWS 0)
+if(WIN32)
+  set(ON_WINDOWS 1)
+endif()
 juce_add_gui_app(StudioMix PRODUCT_NAME "0.05 Studio Mix Live" COMPANY_NAME "0.05"
   BUNDLE_ID com.zerofive.studiomix ICON_BIG "${CMAKE_SOURCE_DIR}/installer/icon.png"
-  NEEDS_WEBVIEW2 $<IF:$<PLATFORM_ID:Windows>,TRUE,FALSE>)
+  NEEDS_WEBVIEW2 ${ON_WINDOWS})
 file(GLOB WEB_FILES CONFIGURE_DEPENDS web/*)
 juce_add_binary_data(WebData HEADER_NAME WebData.h NAMESPACE web SOURCES ${WEB_FILES})
 set_target_properties(WebData PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -30,7 +34,7 @@ set(COMMON_DEFS JUCE_PLUGINHOST_VST3=1 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST
 set(JUCE_LIBS juce::juce_audio_devices juce::juce_audio_processors juce::juce_gui_extra)
 
 target_sources(StudioMix PRIVATE src/Main.cpp src/Server.cpp ${CORE})
-target_compile_definitions(StudioMix PRIVATE ${COMMON_DEFS} JUCE_WEB_BROWSER=$<PLATFORM_ID:Windows>)
+target_compile_definitions(StudioMix PRIVATE ${COMMON_DEFS} JUCE_WEB_BROWSER=${ON_WINDOWS})
 target_link_libraries(StudioMix PRIVATE WebData httplib::httplib ${JUCE_LIBS} juce::juce_recommended_config_flags)
 if(WIN32)
   FetchContent_Declare(asiosdk GIT_REPOSITORY https://github.com/audiosdk/asio GIT_TAG 496a0765b8bb9c26f764f22f9a9712a937177db2 SOURCE_SUBDIR none)

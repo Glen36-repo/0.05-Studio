@@ -1,10 +1,11 @@
 // The sums, checked without a sound card, files or a screen.
 #include "../src/Engine.h"
 #include <iostream>
+#include <thread>
 
 static int bad = 0, ran = 0;
 #define CHECK(x) do { ++ran; if (! (x)) { ++bad; std::cout << "FAILED line " << __LINE__ << ": " #x "\n"; } } while (0)
-static bool near (float a, float b, float by = 0.002f) { return std::abs (a - b) < by; }
+static bool close (float a, float b, float by = 0.002f) { return std::abs (a - b) < by; }
 
 struct Fake : juce::AudioPluginInstance
 {
@@ -73,23 +74,23 @@ int main()
     juce::ScopedJuceInitialiser_GUI gui;
     const float root = std::sqrt (0.5f);
     { Rig r; r.play (200); CHECK (r.peak (0) == 0); CHECK (r.peak (2) == 0); }                                   // everything starts down
-    { Rig r; r.ch->fader.set (0); r.play (200); CHECK (near (r.peak (0), 0.1f * root)); CHECK (near (r.peak (1), 0.1f * root)); CHECK (r.peak (2) == 0);
-      r.ch->pan.set (-1); r.play (200); CHECK (near (r.peak (0), 0.1f)); CHECK (r.peak (1) < 1e-6f);             // hard left is full level
+    { Rig r; r.ch->fader.set (0); r.play (200); CHECK (close (r.peak (0), 0.1f * root)); CHECK (close (r.peak (1), 0.1f * root)); CHECK (r.peak (2) == 0);
+      r.ch->pan.set (-1); r.play (200); CHECK (close (r.peak (0), 0.1f)); CHECK (r.peak (1) < 1e-6f);             // hard left is full level
       r.ch->mute.set (1); r.play (200); CHECK (r.peak (0) < 1e-6f); }
-    { Rig r; r.ch->send[0].set (0); r.play (200); CHECK (near (r.peak (2), 0.1f)); CHECK (r.peak (0) == 0);      // a monitor doesn't need the PA fader
+    { Rig r; r.ch->send[0].set (0); r.play (200); CHECK (close (r.peak (2), 0.1f)); CHECK (r.peak (0) == 0);      // a monitor doesn't need the PA fader
       r.ch->mute.set (1); r.play (200); CHECK (r.peak (2) < 1e-6f); }
     { Rig r; r.ch->fader.set (0); r.ch->pan.set (-1); r.ch->send[0].set (0); r.play (200); r.e.sound.set (0, 0.05f); r.play (100); CHECK (r.peak (0) == 0); CHECK (r.peak (2) == 0); }
     { Rig r; r.level = 1; r.ch->trim.set (20); r.ch->fader.set (10); r.ch->send[0].set (10); r.main->ceiling.set (-6); r.mix->ceiling.set (-12);  // far too loud, held at the limit
       r.play (400); CHECK (r.peak (0) <= dbGain (-6) + 1e-4f); CHECK (r.peak (2) <= dbGain (-12) + 1e-4f); CHECK (r.peak (0) > 0.4f); CHECK (r.main->limiting < 0.5f); }
     { Rig r; r.ch->fader.set (0); r.ch->pan.set (-1); r.play (200); r.step = 0; const float tone = 0.1f * 0.1309f;          // no clicks: no step bigger than the tone's own
       r.ch->fader.set (-100); r.play (60); CHECK (r.step < tone * 1.1f); CHECK (r.peak (0) == 0); r.step = 0; r.ch->fader.set (0); r.play (60); CHECK (r.step < tone * 1.1f); }
-    { Rig r; r.ch->fader.set (0); r.ch->pan.set (-1); r.e.group[0].set (-6.0206f); r.play (200); CHECK (near (r.peak (0), 0.05f)); }
-    { Rig r; r.ch->fader.set (0, 4); r.play (750); const float half = r.peak (0); CHECK (half > 0 && half < 0.05f); r.play (800); CHECK (near (r.peak (0), 0.1f * root)); }    // a 4 s glide takes 4 s
+    { Rig r; r.ch->fader.set (0); r.ch->pan.set (-1); r.e.group[0].set (-6.0206f); r.play (200); CHECK (close (r.peak (0), 0.05f)); }
+    { Rig r; r.ch->fader.set (0, 4); r.play (750); const float half = r.peak (0); CHECK (half > 0 && half < 0.05f); r.play (800); CHECK (close (r.peak (0), 0.1f * root)); }    // a 4 s glide takes 4 s
 
     // plugins
-    { Rig r; auto s = r.slot ([] (float x) { return x * 2; }); r.use ({ s }); r.ch->fader.set (0); r.ch->pan.set (-1); r.play (200); CHECK (near (r.peak (0), 0.2f));
-      r.step = 0; s->on.set (0); r.play (200); CHECK (near (r.peak (0), 0.1f)); CHECK (r.step < 0.2f * 0.14f); s->on.set (1); r.ch->dry.set (1); r.play (200); CHECK (near (r.peak (0), 0.1f)); }
-    { Rig r; auto s = r.slot ([] (float x) { return x * 2; }, false); r.use ({ s }); r.ch->fader.set (0); r.ch->pan.set (-1); r.play (200); CHECK (near (r.peak (0), 0.2f)); }
+    { Rig r; auto s = r.slot ([] (float x) { return x * 2; }); r.use ({ s }); r.ch->fader.set (0); r.ch->pan.set (-1); r.play (200); CHECK (close (r.peak (0), 0.2f));
+      r.step = 0; s->on.set (0); r.play (200); CHECK (close (r.peak (0), 0.1f)); CHECK (r.step < 0.2f * 0.14f); s->on.set (1); r.ch->dry.set (1); r.play (200); CHECK (close (r.peak (0), 0.1f)); }
+    { Rig r; auto s = r.slot ([] (float x) { return x * 2; }, false); r.use ({ s }); r.ch->fader.set (0); r.ch->pan.set (-1); r.play (200); CHECK (close (r.peak (0), 0.2f)); }
     struct Naughty { std::function<float (float)> f; int fault; };
     for (auto& n : { Naughty { [] (float) { return std::numeric_limits<float>::quiet_NaN(); }, Slot::badSound }, Naughty { [] (float) { return std::numeric_limits<float>::infinity(); }, Slot::badSound },
                      Naughty { [] (float) { return 50.0f; }, Slot::tooLoud }, Naughty { [] (float) -> float { throw 1; }, Slot::crashed } })
@@ -98,19 +99,19 @@ int main()
         auto s = r.slot ([&] (float x) { return go ? n.f (x) : x; });
         r.use ({ s, r.slot ([] (float x) { return x; }) }); r.ch->fader.set (0); r.ch->pan.set (-1); r.play (200); r.step = 0;
         go = true; r.play (200);
-        CHECK (s->fault == n.fault); CHECK (s->changed); CHECK (r.finite); CHECK (near (r.peak (0), 0.1f)); CHECK (r.step < 0.1f * 0.14f);     // the singer doesn't drop out
+        CHECK (s->fault == n.fault); CHECK (s->changed); CHECK (r.finite); CHECK (close (r.peak (0), 0.1f)); CHECK (r.step < 0.1f * 0.14f);     // the singer doesn't drop out
     }
-    { Rig r; r.ch->fader.set (0); r.ch->pan.set (-1); r.ch->fxSend[0].set (0); r.fx->fader.set (0); r.play (200); CHECK (near (r.peak (0), 0.1f));     // no plugin, no return
-      r.use ({}, { r.slot ([] (float x) { return x * 0.5f; }) }); r.play (200); CHECK (near (r.peak (0), 0.15f)); }
+    { Rig r; r.ch->fader.set (0); r.ch->pan.set (-1); r.ch->fxSend[0].set (0); r.fx->fader.set (0); r.play (200); CHECK (close (r.peak (0), 0.1f));     // no plugin, no return
+      r.use ({}, { r.slot ([] (float x) { return x * 0.5f; }) }); r.play (200); CHECK (close (r.peak (0), 0.15f)); }
 
     // a bad input, odd block sizes, missing outputs
     { Rig r; r.ch->fader.set (0); r.play (50); for (int c = 0; c < 8; ++c) for (int i = 0; i < 128; ++i) r.in.setSample (c, i, std::numeric_limits<float>::quiet_NaN());
-      r.e.process (r.in.getArrayOfReadPointers(), 8, r.out.getArrayOfWritePointers(), 8, 128); CHECK (std::isfinite (r.peak (0))); r.play (200); CHECK (r.finite); CHECK (near (r.peak (0), 0.1f * root)); }
-    { Rig r; r.ch->fader.set (0); r.play (200); for (int n : { 1, 7, 128, 129, 1000, 4096, 64 }) r.play (3, n); r.play (50); CHECK (r.finite); CHECK (near (r.peak (0), 0.1f * root)); }
+      r.e.process (r.in.getArrayOfReadPointers(), 8, r.out.getArrayOfWritePointers(), 8, 128); CHECK (std::isfinite (r.peak (0))); r.play (200); CHECK (r.finite); CHECK (close (r.peak (0), 0.1f * root)); }
+    { Rig r; r.ch->fader.set (0); r.play (200); for (int n : { 1, 7, 128, 129, 1000, 4096, 64 }) r.play (3, n); r.play (50); CHECK (r.finite); CHECK (close (r.peak (0), 0.1f * root)); }
     { Rig r; r.ch->fader.set (0); r.main->out = 7; r.mix->out = 30; r.ch->in = 40; r.play (50); CHECK (r.finite); CHECK (r.peak (7) == 0); }
 
     // the tone for finding speakers
-    { Rig r; r.e.sound.start (0); r.e.tone = 3; r.play (200); CHECK (near (r.peak (3), 0.03f)); CHECK (r.peak (0) == 0); r.e.tone = -2; r.play (2); CHECK (r.peak (3) == 0); r.e.tone = 3; r.play (800); CHECK (r.peak (3) == 0); }
+    { Rig r; r.e.sound.start (0); r.e.tone = 3; r.play (200); CHECK (close (r.peak (3), 0.03f)); CHECK (r.peak (0) == 0); r.e.tone = -2; r.play (2); CHECK (r.peak (3) == 0); r.e.tone = 3; r.play (800); CHECK (r.peak (3) == 0); }
 
     // changing the chain while it's playing, from another thread
     { Rig r; r.ch->fader.set (0); std::atomic<bool> stop { false }; std::thread t ([&] { while (! stop) r.play (1); });

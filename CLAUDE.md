@@ -16,6 +16,7 @@ Owner: Glen (bass, sound, lights). Plain, short Australian English on screen. Th
 ## Traps
 - `Engine::process` runs on the audio thread: no locks, waiting or allocating. Shape changes go through `Mixer::change`, which hands over a new `Graph`.
 - `slot->hold` before touching a plugin's settings or layout while the sound is running.
+- Plugins open and close on the message thread only. Anything that might hold the last of one (an undo) goes in `gone` for the timer.
 - A crashed plugin is never closed or asked anything again; `Slot::~Slot` leaks it on purpose.
 - Call `getAvailableDeviceTypes()` before choosing a card, or nothing opens the second time the program runs.
 - `mixer.lock` is held by the screen's requests: never load a plugin while holding it.

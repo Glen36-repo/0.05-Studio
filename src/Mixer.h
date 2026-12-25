@@ -5,6 +5,7 @@
 #include "Plugins.h"
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_gui_basics/juce_gui_basics.h>
+#include <array>
 #include <deque>
 
 class Mixer : private juce::AudioIODeviceCallback, private juce::Timer, private juce::ChangeListener
@@ -79,7 +80,7 @@ private:
     juce::var scenes, chains, cardWant, cardNow;
     juce::String sceneNow;
     struct Undo { juce::String label, key; std::function<void()> back; juce::uint32 when; };
-    std::deque<Undo> undos;
+    std::deque<Undo> undos, gone;
     std::map<juce::String, std::unique_ptr<juce::DocumentWindow>> windows;
     juce::StringArray openIds;                           // which of them are open, for other threads
     std::atomic<int> rev { 1 };

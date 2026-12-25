@@ -173,6 +173,7 @@ def test_a_bad_plugin_only_takes_itself_out(app, mode, says):
     app.ok("sound", on=True)
     dry = app.out("ch6")
     r = app.ok("addPlugin", id="ch6", plugin=app.plugin("Test Kit"))
+    app.ok("openPlugin", id=r["slot"])                  # with its window open, the likely way to find out
     app.ok("turn", id=r["slot"], index=0, to=mode / 5)
     assert app.wait(lambda: app.strip("ch6")["plugins"][0]["fault"] == says)
     assert app.out("ch6") == pytest.approx(dry, abs=1) and app.out("main") > -35 and app.out("main") <= -5.9
@@ -300,3 +301,14 @@ def test_plugin_window_opens_and_closing_the_plugin_closes_it(app):
     app.ok("removePlugin", id=r["slot"])
     app.ok("undo")
     assert not app.strip("ch1")["plugins"][0]["open"]
+
+
+def test_a_removed_plugin_can_be_forgotten(app):
+    """After a hundred more moves its undo is dropped. That once froze the program, as it closed on the wrong thread."""
+    app.ok("addPlugin", id="ch1", plugin=app.plugin("Test Kit"))
+    app.ok("removePlugin", id=app.strip("ch1")["plugins"][0]["id"])
+    for i in range(110):
+        app.call("/api/set", [{"at": f"ch{i % 7 + 1}/fader", "to": -i / 10}])
+    time.sleep(0.5)
+    app.ok("tap")
+    assert app.meters()["running"]

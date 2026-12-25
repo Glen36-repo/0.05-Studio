@@ -215,7 +215,9 @@ void Mixer::lookAtCard()
 
 void Mixer::timerCallback()
 {
-    { const juce::ScopedLock l (lock); engine.tidy(); }
+    std::deque<Undo> old;               // a forgotten undo can hold the last of a removed plugin, which has to close on this thread
+    { const juce::ScopedLock l (lock); engine.tidy(); std::swap (old, gone); }
+    old.clear();
     const auto now = juce::Time::getMillisecondCounter();
     for (auto* n : const_cast<Graph&> (engine.graph()).all())
         for (auto& s : n->chain)
@@ -307,7 +309,7 @@ void Mixer::addUndo (const String& label, std::function<void()> back, const Stri
     const auto now = juce::Time::getMillisecondCounter();
     if (key.isNotEmpty() && ! undos.empty() && undos.back().key == key && now - undos.back().when < 1500) { undos.back().when = now; return; }
     undos.push_back ({ label, key, std::move (back), now });
-    if (undos.size() > 100) undos.pop_front();
+    if (undos.size() > 100) { gone.push_back (std::move (undos.front())); undos.pop_front(); }
 }
 
 //================================================================ changing chains and channels
@@ -397,6 +399,7 @@ void Mixer::putState (const SlotPtr& s, const Strip& strip, const MemoryBlock& m
 void Mixer::closeWindow (const String& id)
 {
     auto w = windows.extract (id);      // closed at the end of this, without holding the lock
+    if (auto s = slot (id); w && s && s->fault == Slot::crashed) { w.mapped()->setVisible (false); w.mapped().release(); }   // asking a crashed plugin to close its window can hang
     const juce::ScopedLock l (lock);
     openIds.removeString (id);
 }
@@ -642,13 +645,13 @@ Array<var> Mixer::sceneMoves (const var& sc, bool doIt)
         const auto v = sc["values"][juce::Identifier (s.id)], t = sc["ticks"][juce::Identifier (s.id)];
         if (! v.isObject()) continue;
         auto say = [&] (const String& what, const var& from, const var& to) { moves.add (obj ({ { "strip", s.id }, { "name", s.name }, { "part", String::charToString ((juce::juce_wchar) s.part.load()) }, { "what", what }, { "from", from }, { "to", to } })); };
-        auto one = [&] (const String& at, const String& what, const var& to, float secs, float near)
+        auto one = [&] (const String& at, const String& what, const var& to, float secs, float same)
         {
             float lo, hi;
             auto* p = param (s.id + "/" + at, lo, hi);
             if (p == nullptr || to.isVoid()) return;
             const float want = juce::jlimit (lo, hi, (float) (double) to), now = p->get();
-            if (std::abs (want - now) < near) return;
+            if (std::abs (want - now) < same) return;
             say (what, tidyDb (now), tidyDb (want));
             if (doIt) { was.emplace_back (s.id + "/" + at, now); p->set (want, secs); }
         };
