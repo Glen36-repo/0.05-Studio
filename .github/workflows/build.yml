@@ -3,7 +3,7 @@ name: Build and test
 on:
   workflow_dispatch:
   push:
-    branches: ["**"]
+    branches: ["**", "!front-try"]
     paths-ignore: ["**.md", "docs/**"]
 
 jobs:
