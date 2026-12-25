@@ -1,14 +1,11 @@
 #include "Mixer.h"
 #include "Pretend.h"
+#include "Json.h"
 using juce::File; using juce::String; using juce::var; using juce::Array; using juce::MemoryBlock;
+using namespace json;
 
 namespace
 {
-using Pairs = std::initializer_list<std::pair<const char*, var>>;
-var obj (Pairs p) { auto* o = new juce::DynamicObject(); for (auto& [k, v] : p) o->setProperty (k, v); return var (o); }
-void put (const var& o, const juce::Identifier& k, const var& v) { if (auto* d = o.getDynamicObject()) d->setProperty (k, v); }
-var emptyList() { return var (Array<var>()); }
-double tidyDb (float v) { return std::round (v * 100.0) / 100.0; }
 double meterDb (float p) { return p < 1e-5f ? -100.0 : std::round (200.0 * std::log10 (p)) / 10.0; }
 const char* const groupNames[] = { "Vocals", "Guitars", "FX" };
 const char* const cols[] = { "fader", "mute", "pan", "plugins", "monitors" };
@@ -46,10 +43,10 @@ private:
 }
 
 var Mixer::fail (const String& why) { return obj ({ { "ok", false }, { "error", why } }); }
-static var good() { return obj ({ { "ok", true } }); }
 
 //================================================================ start and stop
-Mixer::Mixer (const File& f, bool p, const String& extra) : folder (f), pretend (p), plugins (f), card (std::make_unique<Card> (p)), scenes (emptyList()), chains (emptyList())
+Mixer::Mixer (const File& f, bool p, const String& extra) : folder (f), pretend (p), plugins (f), card (std::make_unique<Card> (p)), scenes (emptyList()), chains (emptyList()),
+      tape (p || extra.isNotEmpty() ? f.getChildFile ("recordings") : File::getSpecialLocation (File::userMusicDirectory).getChildFile ("0.05 Studio Mix Live")), targets (obj ({}))
 {
     folder.createDirectory();
     if (extra.isNotEmpty()) plugins.extraFolders.add (extra);
@@ -77,7 +74,7 @@ Mixer::Mixer (const File& f, bool p, const String& extra) : folder (f), pretend 
     card->addChangeListener (this);
     card->addAudioCallback (this);
     openCard (cardWant);
-    startTimer (100);
+    startTimer (50);
 }
 
 Mixer::~Mixer()
@@ -128,7 +125,10 @@ String Mixer::newId (const String& kind) { return kind + String (nextId++); }
 //================================================================ the sound card
 void Mixer::audioDeviceIOCallbackWithContext (const float* const* in, int ni, float* const* out, int no, int n, const juce::AudioIODeviceCallbackContext&)
 {
-    engine.process (in, ni, out, no, n);
+    int heard = ni;
+    const auto* const* from = tape.before (in, heard, n);
+    engine.process (from, heard, out, no, n);
+    tape.after (in, ni, out, no, n);
 }
 
 void Mixer::audioDeviceAboutToStart (juce::AudioIODevice* d)
@@ -144,6 +144,8 @@ void Mixer::audioDeviceAboutToStart (juce::AudioIODevice* d)
 void Mixer::audioDeviceStopped()
 {
     engine.stopped();
+    tape.stopRecording();
+    tape.stopPlaying();
     engine.sound.start (0);         // whatever stopped it, it comes back quiet
     cardLost = true;
     ++rev;
@@ -218,6 +220,9 @@ void Mixer::timerCallback()
     std::deque<Undo> old;               // a forgotten undo can hold the last of a removed plugin, which has to close on this thread
     { const juce::ScopedLock l (lock); engine.tidy(); std::swap (old, gone); }
     old.clear();
+    takeFrames();
+    tape.check();
+    if (tape.problem.isNotEmpty()) { const juce::ScopedLock l (lock); note = tape.problem; tape.problem = {}; ++rev; }
     const auto now = juce::Time::getMillisecondCounter();
     for (auto* n : const_cast<Graph&> (engine.graph()).all())
         for (auto& s : n->chain)
@@ -266,7 +271,10 @@ Param* Mixer::param (const String& at, float& lo, float& hi)
     if (p[1] == "trim" && s->kind == Strip::input) { lo = -20; hi = 20; return &s->trim; }
     if (p[1] == "ceiling" && ! source) { lo = -30; hi = -1; return &s->ceiling; }
     if (p[1] == "pan" && source) { lo = -1; hi = 1; return &s->pan; }
+    if (p[1] == "lane") { const int i = p[2].getIntValue(); return i == 0 || i == 1 ? &s->lane[i] : nullptr; }
+    if (p[1] == "hz") { lo = 40; hi = 8000; return &s->hz; }
     lo = 0; hi = 1;
+    if (p[1] == "knob") { const int i = p[2].getIntValue(); return i >= 0 && i < 8 ? &s->knob[i] : nullptr; }
     if (p[1] == "mute") return &s->mute;
     if (p[1] == "dry") return &s->dry;
     if (p[1] == "solo" && source) return &s->solo;
@@ -290,12 +298,21 @@ String Mixer::set (const var& changes)
         if (! (c["to"].isDouble() || c["to"].isInt() || c["to"].isInt64() || c["to"].isBool()) || ! std::isfinite (to)) return "Not a number: " + at;
         if (! at.endsWith ("/solo")) { was.emplace_back (at, p->get()); key << at << ' '; }
     }
-    for (auto& c : *list) { float lo, hi; auto* p = param (c["at"].toString(), lo, hi); p->set (juce::jlimit (lo, hi, (float) (double) c["to"])); }
+    for (auto& c : *list)
+    {
+        float lo, hi;
+        const String at = c["at"];
+        auto* p = param (at, lo, hi);
+        p->set (juce::jlimit (lo, hi, (float) (double) c["to"]));
+        if (check && at.endsWith ("/fader")) check->touched (at.upToFirstOccurrenceOf ("/", false, false).toStdString(), p->get());
+    }
+    if (key.contains ("/knob/") && ! knobsWaiting.exchange (true)) juce::MessageManager::callAsync ([this] { applyKnobs(); });
     if (! was.empty())
         addUndo (was.size() == 1 ? was[0].first : "changes", [this, was]
         {
             float lo, hi;
             for (auto& [at, v] : was) if (auto* p = param (at, lo, hi)) p->set (v, 0.3f);
+            applyKnobs();
         }, key);
     dirty = true;
     ++rev;
@@ -447,7 +464,7 @@ var Mixer::chainVar (const std::vector<SlotPtr>& chain)
     for (auto& s : chain)
     {
         auto xml = s->desc.createXml();
-        a.add (obj ({ { "id", s->id }, { "plugin", xml->toString (juce::XmlElement::TextFormat().singleLine().withoutHeader()) }, { "on", s->on.get() > 0.5f },
+        a.add (obj ({ { "id", s->id }, { "plugin", xml->toString (juce::XmlElement::TextFormat().singleLine().withoutHeader()) }, { "on", s->on.get() > 0.5f }, { "lane", s->lane.load() },
                       { "measured", s->measured.load() }, { "settings", stateOf (*s).toBase64Encoding() } }));
     }
     return a;
@@ -473,6 +490,7 @@ std::vector<Mixer::SlotPtr> Mixer::chainFrom (const var& v, const Strip& strip, 
             if (! newIds) s->id = e["id"].toString();
             s->on.start ((bool) e["on"] ? 1.0f : 0.0f);
             s->measured = (int) e.getProperty ("measured", -1);
+            s->lane = juce::jlimit (0, 3, (int) e["lane"]);
             chain.push_back (s);
         }
     return chain;
@@ -486,21 +504,32 @@ var Mixer::stripVar (const Node& n, bool forFile)
     for (auto& p : s.fxSend) fx.add (tidyDb (p.get()));
     auto o = obj ({ { "id", s.id }, { "name", s.name }, { "part", String::charToString ((juce::juce_wchar) s.part.load()) }, { "in", s.in.load() }, { "out", s.out.load() },
                     { "stereo", s.stereo.load() }, { "trim", tidyDb (s.trim.get()) }, { "fader", tidyDb (s.fader.get()) }, { "pan", tidyDb (s.pan.get()) },
+                    { "split", obj ({ { "on", n.split.on }, { "freq", n.split.byFrequency }, { "hz", std::round (s.hz.get()) }, { "levels", Array<var> { tidyDb (s.lane[0].get()), tidyDb (s.lane[1].get()) } } }) },
                     { "mute", s.mute.get() > 0.5f }, { "dry", s.dry.get() > 0.5f }, { "ceiling", tidyDb (s.ceiling.get()) }, { "sends", sends }, { "fx", fx } });
+    put (o, "knobs", knobsVar (s));
     if (forFile) { put (o, "plugins", chainVar (n.chain)); return o; }
     put (o, "solo", s.solo.get() > 0.5f);
     const double ms = 1000.0 / engine.rate();
-    double total = 0;
+    const double total = s.dry.get() < 0.5f ? chainDelay (n) * ms : 0;
     static const char* const faults[] = { "", "Crashed", "Made bad sound", "Got far too loud" };
     for (auto& p : n.chain)
     {
-        if (p->active() && s.dry.get() < 0.5f) total += p->delay() * ms;
-        plugs.add (obj ({ { "id", p->id }, { "name", p->desc.name }, { "maker", p->desc.manufacturerName }, { "kind", p->desc.category }, { "on", p->on.get() > 0.5f },
+        plugs.add (obj ({ { "id", p->id }, { "name", p->desc.name }, { "maker", p->desc.manufacturerName }, { "kind", p->desc.category }, { "on", p->on.get() > 0.5f }, { "lane", n.split.on ? p->lane.load() : 0 },
                           { "fault", p->inst == nullptr ? p->problem : String (faults[p->fault.load()]) }, { "missing", p->inst == nullptr },
                           { "ms", p->latency * ms }, { "measuredMs", p->measured < 0 ? var() : var (p->measured * ms) }, { "open", openIds.contains (p->id) } }));
     }
     put (o, "plugins", plugs);
     put (o, "ms", total);
+    if (ab.count (s.id)) put (o, "ab", ab[s.id]["now"]);
+    if (s.kind == Strip::mix)
+    {
+        auto& m = mixInfo (s);
+        Array<var> mine;
+        for (auto& i : m.mine) mine.add (i);
+        put (o, "mine", mine); put (o, "built", m.built); put (o, "key", m.key);
+        put (o, "recipe", obj ({ { "me", m.recipe.me }, { "mine", m.recipe.mine }, { "singers", m.recipe.singers }, { "guitars", m.recipe.guitars }, { "low", m.recipe.low } }));
+    }
+    if (s.kind == Strip::input) put (o, "target", tidyDb (targetOf (s.id)));
     return o;
 }
 
@@ -512,7 +541,16 @@ var Mixer::sessionVar()
     for (auto& n : g.fx) fx.add (stripVar (n, true));
     for (auto& n : g.mixes) mix.add (stripVar (n, true));
     for (auto& p : engine.group) groups.add (tidyDb (p.get()));
-    return obj ({ { "version", 1 }, { "nextId", nextId }, { "inputs", in }, { "fx", fx }, { "mixes", mix }, { "main", stripVar (g.main, true) }, { "groups", groups },
+    auto abs = obj ({}), info = obj ({});
+    for (auto& [id, v] : ab) put (abs, id, v);
+    for (auto& n : g.mixes)
+    {
+        auto& m = mixInfo (*n.strip);
+        Array<var> mine;
+        for (auto& i : m.mine) mine.add (i);
+        put (info, n.strip->id, obj ({ { "me", m.recipe.me }, { "own", m.recipe.mine }, { "singers", m.recipe.singers }, { "guitars", m.recipe.guitars }, { "low", m.recipe.low }, { "mine", mine }, { "key", m.key }, { "built", m.built } }));
+    }
+    return obj ({ { "version", 2 }, { "targets", targets }, { "ab", abs }, { "mixInfo", info }, { "nextId", nextId }, { "inputs", in }, { "fx", fx }, { "mixes", mix }, { "main", stripVar (g.main, true) }, { "groups", groups },
                   { "soloOut", engine.soloOut.load() }, { "bpm", engine.bpm.load() }, { "scenes", scenes }, { "sceneNow", sceneNow }, { "chains", chains }, { "card", cardWant } });
 }
 
@@ -526,8 +564,11 @@ Mixer::StripPtr Mixer::stripFrom (const var& v, Strip::Kind kind, const String& 
     if (kind == Strip::input) s->stereo = (bool) v["stereo"];
     s->trim.start (num (v["trim"], -20, 20, 0)); s->fader.start (num (v["fader"], offDb, topDb, offDb)); s->pan.start (num (v["pan"], -1, 1, 0));
     s->mute.start ((bool) v["mute"] ? 1.0f : 0.0f); s->dry.start ((bool) v["dry"] ? 1.0f : 0.0f); s->ceiling.start (num (v["ceiling"], -30, -1, -6));
-    for (int i = 0; i < maxMixes; ++i) s->send[i].start (num (v["sends"][i], offDb, topDb, offDb));
-    for (int i = 0; i < numFx; ++i) s->fxSend[i].start (num (v["fx"][i], offDb, topDb, offDb));
+    for (int i = 0; i < maxMixes; ++i) s->send[i].start (num (nth (v["sends"], i), offDb, topDb, offDb));
+    for (int i = 0; i < numFx; ++i) s->fxSend[i].start (num (nth (v["fx"], i), offDb, topDb, offDb));
+    s->hz.start (num (v["split"]["hz"], 40, 8000, 250));
+    for (int i = 0; i < 2; ++i) s->lane[i].start (num (nth (v["split"]["levels"], i), offDb, topDb, 0));
+    if (v["knobs"].isArray()) { knobs[id] = v["knobs"]; for (int i = 0; i < 8; ++i) { s->knob[i].start (num (nth (v["knobs"], i)["value"], 0, 1, 0.5f)); knobsAt[id][(size_t) i] = s->knob[i].get(); } }
     return s;
 }
 
@@ -536,18 +577,29 @@ bool Mixer::load (const var& v)
     if (! v["inputs"].isArray() || ! v["mixes"].isArray() || ! v["main"].isObject()) return false;
     nextId = juce::jmax (1, (int) v["nextId"]);
     Graph g;
-    auto node = [this] (const var& x, Strip::Kind k) { auto s = stripFrom (x, k, x["id"].toString()); return Node { s, chainFrom (x["plugins"], *s, false) }; };
+    auto node = [this] (const var& x, Strip::Kind k) { auto s = stripFrom (x, k, x["id"].toString()); return Node { s, chainFrom (x["plugins"], *s, false), { (bool) x["split"]["on"], (bool) x["split"]["freq"] } }; };
     for (auto& x : *v["inputs"].getArray()) if ((int) g.inputs.size() < maxInputs) g.inputs.push_back (node (x, Strip::input));
-    for (int i = 0; i < numFx; ++i) { auto x = v["fx"][i]; if (! x.isObject()) x = obj ({ { "id", "fx" + String (i + 1) }, { "name", i ? "DELAY" : "REVERB" }, { "part", "f" } }); g.fx.push_back (node (x, Strip::fx)); }
+    for (int i = 0; i < numFx; ++i) { auto x = nth (v["fx"], i); if (! x.isObject()) x = obj ({ { "id", "fx" + String (i + 1) }, { "name", i ? "DELAY" : "REVERB" }, { "part", "f" } }); g.fx.push_back (node (x, Strip::fx)); }
     for (auto& x : *v["mixes"].getArray()) if ((int) g.mixes.size() < maxMixes) g.mixes.push_back (node (x, Strip::mix));
     g.main = node (v["main"], Strip::main);
-    for (int i = 0; i < numGroups; ++i) engine.group[i].start (juce::jlimit (offDb, topDb, (float) v["groups"][i]));
+    for (int i = 0; i < numGroups; ++i) engine.group[i].start (juce::jlimit (offDb, topDb, (float) nth (v["groups"], i)));
     engine.soloOut = (int) v.getProperty ("soloOut", -1);
     engine.bpm = juce::jlimit (40.0, 240.0, (double) v.getProperty ("bpm", 120.0));
     const juce::ScopedLock l (lock);
     if (v["scenes"].isArray()) scenes = v["scenes"];
     if (v["chains"].isArray()) chains = v["chains"];
     sceneNow = v["sceneNow"]; cardWant = v["card"];
+    if (v["targets"].isObject()) targets = v["targets"];
+    if (auto* o = v["ab"].getDynamicObject()) for (auto& p : o->getProperties()) ab[p.name.toString()] = p.value;
+    if (auto* o = v["mixInfo"].getDynamicObject())
+        for (auto& p : o->getProperties())
+        {
+            auto& m = mixes[p.name.toString()];
+            auto db = [&] (const char* k, float d) { const auto x = p.value[k]; return x.isVoid() ? d : juce::jlimit (-30.0f, 15.0f, (float) (double) x); };
+            m.recipe = { db ("me", 6), db ("own", 3), db ("singers", -4), db ("guitars", -3), db ("low", -5) };
+            m.key = p.value["key"]; m.built = p.value["built"];
+            if (auto* a = p.value["mine"].getArray()) for (auto& i : *a) m.mine.add (i.toString());
+        }
     engine.setGraph (std::move (g));
     return true;
 }
@@ -591,7 +643,8 @@ var Mixer::state()
     put (c, "problem", cardProblem); put (c, "stopped", cardLost.load()); put (c, "want", cardWant["name"]);
     return obj ({ { "rev", rev.load() }, { "version", APP_VERSION }, { "pretend", pretend }, { "sound", soundIsOn() }, { "inputs", in }, { "fx", fx }, { "mixes", mix }, { "main", stripVar (g.main, false) },
                   { "groups", groups }, { "scenes", sc }, { "sceneNow", sceneNow }, { "chains", ch }, { "card", c }, { "plugins", plugins.progress() }, { "bpm", engine.bpm.load() },
-                  { "soloOut", engine.soloOut.load() }, { "undo", undos.empty() ? var() : var (undos.back().label) }, { "note", note } });
+                  { "soloOut", engine.soloOut.load() }, { "undo", undos.empty() ? var() : var (undos.back().label) }, { "note", note },
+                  { "check", check ? var (true) : var() }, { "finds", finds }, { "tape", tape.toVar() }, { "phones", phonePort } });
 }
 
 var Mixer::meters()
@@ -607,7 +660,8 @@ var Mixer::meters()
     }
     Array<var> ins;
     for (auto& p : engine.inputPeaks) ins.add (meterDb (*p));
-    return obj ({ { "rev", rev.load() }, { "sound", soundIsOn() }, { "running", engine.isRunning() }, { "load", std::round (engine.load * 1000) / 10 }, { "late", engine.late.load() }, { "strips", o }, { "ins", ins } });
+    return obj ({ { "rev", rev.load() }, { "sound", soundIsOn() }, { "running", engine.isRunning() }, { "load", std::round (engine.load * 1000) / 10 }, { "late", engine.late.load() }, { "strips", o }, { "ins", ins },
+                  { "off", offTarget }, { "check", soundcheckVar() }, { "tape", tape.progress() } });
 }
 
 //================================================================ scenes
@@ -621,7 +675,7 @@ var Mixer::capture()
         auto v = stripVar (*n, true);
         auto slots = obj ({});
         for (auto& p : *v["plugins"].getArray()) put (slots, p["id"].toString(), obj ({ { "on", p["on"] }, { "settings", p["settings"] } }));
-        put (o, n->strip->id, obj ({ { "fader", v["fader"] }, { "mute", v["mute"] }, { "pan", v["pan"] }, { "fx", v["fx"] }, { "sends", v["sends"] }, { "slots", slots } }));
+        put (o, n->strip->id, obj ({ { "fader", v["fader"] }, { "mute", v["mute"] }, { "pan", v["pan"] }, { "fx", v["fx"] }, { "sends", v["sends"] }, { "split", v["split"] }, { "knobs", v["knobs"] }, { "slots", slots } }));
     }
     return o;
 }
@@ -659,11 +713,15 @@ Array<var> Mixer::sceneMoves (const var& sc, bool doIt)
         if (t["fader"])
         {
             one ("fader", "fader", v["fader"], glide, 0.05f);
-            for (int i = 0; i < numFx; ++i) one ("fx/" + String (i), g.fx[(size_t) i].strip->name, v["fx"][i], glide, 0.05f);
+            for (int i = 0; i < numFx; ++i) one ("fx/" + String (i), g.fx[(size_t) i].strip->name, nth (v["fx"], i), glide, 0.05f);
         }
         if (t["pan"]) one ("pan", "pan", v["pan"], glide, 0.01f);
-        if (t["monitors"]) for (int i = 0; i < (int) g.mixes.size(); ++i) one ("send/" + String (i), "in " + g.mixes[(size_t) i].strip->name + "'s mix", v["sends"][i], glide, 0.05f);
+        if (t["monitors"]) for (int i = 0; i < (int) g.mixes.size(); ++i) one ("send/" + String (i), "in " + g.mixes[(size_t) i].strip->name + "'s mix", nth (v["sends"], i), glide, 0.05f);
         if (t["plugins"])
+        {
+            if (n->split.on) for (int i = 0; i < 2; ++i) one ("lane/" + String (i), i ? "side B" : "side A", nth (v["split"]["levels"], i), glide, 0.05f);
+            if (n->split.on && n->split.byFrequency) one ("hz", "split at", v["split"]["hz"], 0.5f, 1.0f);
+            if (doIt) for (int i = 0; i < 8; ++i) if (const auto k = nth (v["knobs"], i)["value"]; ! k.isVoid()) { was.emplace_back (s.id + "/knob/" + String (i), s.knob[i].get()); const_cast<Strip&> (s).knob[i].set ((float) (double) k); knobsAt[s.id][(size_t) i] = (float) (double) k; }     // the settings they turn come back below
             for (auto& p : n->chain)
             {
                 const auto w = v["slots"][juce::Identifier (p->id)];
@@ -679,14 +737,17 @@ Array<var> Mixer::sceneMoves (const var& sc, bool doIt)
                 say (p->desc.name, "settings", "");
                 if (doIt) { settings.emplace_back (p->id, now); MemoryBlock m; m.fromBase64Encoding (w["settings"].toString()); putState (p, s, m); }
             }
+        }
     }
     if (doIt && ! moves.isEmpty())
-        addUndo ("scene", [this, was, settings, from = sceneNow]
+        addUndo ("scene", [this, was, settings, from = sceneNow, targetsWas = targets.clone()]
         {
             float lo, hi;
-            for (auto& [at, v] : was) if (auto* p = param (at, lo, hi)) p->set (v, 1.0f);
+            for (auto& [at, v] : was)
+                if (auto* p = param (at, lo, hi)) { p->set (v, 1.0f); if (at.contains ("/knob/")) knobsAt[at.upToFirstOccurrenceOf ("/", false, false)][(size_t) at.getLastCharacters (1).getIntValue()] = v; }
             for (auto& [id, m] : settings) { Node* n = nullptr; if (auto s = slot (id, &n)) putState (s, *n->strip, m); }
             sceneNow = from;
+            targets = targetsWas;
         });
     return moves;
 }
@@ -699,7 +760,8 @@ var Mixer::act (const var& w)
     const auto done = [this] { dirty = true; ++rev; return good(); };
     const auto name = [&] { return w["name"].toString().trim().substring (0, 18); };
 
-    if (what == "stop") { engine.sound.set (0, 0.05f); engine.tone = -2; ++rev; return good(); }
+    if (const auto a = actAuto (w); ! a.isVoid()) return a;
+    if (what == "stop") { endSoundcheck ("STOP was pressed"); engine.sound.set (0, 0.05f); engine.tone = -2; ++rev; return good(); }
     if (what == "sound")
     {
         if (! engine.isRunning() && (bool) w["on"]) return fail ("The sound card isn't running. Look in Setup.");
@@ -711,6 +773,7 @@ var Mixer::act (const var& w)
     if (what == "undo")
     {
         if (undos.empty()) return fail ("Nothing to undo");
+        endSoundcheck ("Undone");
         Undo u;
         { const juce::ScopedLock l (lock); u = undos.back(); undos.pop_back(); }
         u.back();
@@ -735,7 +798,8 @@ var Mixer::act (const var& w)
         // delay on a live channel is worth asking about first; on an FX return nobody hears it
         const bool ask = ms > 0.5 && s->kind != Strip::fx;
         if (ask) p->on.start (0);
-        change ({ id }, [&] (Graph& g) { auto& c = g.find (id)->chain; const int at = w.hasProperty ("at") ? juce::jlimit (0, (int) c.size(), (int) w["at"]) : (int) c.size(); c.insert (c.begin() + at, p); });
+        p->lane = const_cast<Graph&> (engine.graph()).find (id)->split.on ? juce::jlimit (0, 3, (int) w["lane"]) : 0;
+        change ({ id }, [&] (Graph& g) { auto& c = g.find (id)->chain; c.push_back (p); std::stable_sort (c.begin(), c.end(), [] (auto& a, auto& b) { return a->lane < b->lane; }); });
         addUndo ("adding " + d->name, [this, pid = p->id, id] { closeWindow (pid); change ({ id }, [&] (Graph& g) { if (auto* n = g.find (id)) std::erase_if (n->chain, [&] (auto& x) { return x->id == pid; }); }); });
         return obj ({ { "ok", true }, { "slot", p->id }, { "askMs", ask ? var (ms) : var() }, { "name", d->name } });
     }
@@ -763,12 +827,25 @@ var Mixer::act (const var& w)
             q->setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, (float) (double) w["to"]));
             return done();
         }
-        if (what == "movePlugin")
+        if (what == "movePlugin")       // one place earlier or later. At the end of a side, on to the next one
         {
-            const int to = w["to"];
-            auto move = [this, sid = s->id, id] (int where) { change ({ sid }, [&] (Graph& g) { auto* x = g.find (sid); if (! x) return; auto& c = x->chain; auto it = std::find_if (c.begin(), c.end(), [&] (auto& y) { return y->id == id; }); if (it == c.end()) return; auto keep = *it; c.erase (it); c.insert (c.begin() + juce::jlimit (0, (int) c.size(), where), keep); }); };
-            move (to);
-            addUndo ("moving " + p->desc.name, [move, at] { move (at); });
+            const auto was = shapeOf (s->id);
+            const int by = (int) w["by"] < 0 ? -1 : 1, to = at + by;
+            change ({ s->id }, [&] (Graph& g)
+            {
+                auto* x = g.find (s->id);
+                auto& c = x->chain;
+                if (to >= 0 && to < (int) c.size() && c[(size_t) to]->lane == p->lane) std::swap (c[(size_t) at], c[(size_t) to]);
+                else if (x->split.on && p->lane + by >= 0 && p->lane + by <= 3)
+                {
+                    const int from = p->lane;
+                    c.erase (c.begin() + at);
+                    p->lane = from + by;
+                    auto spot = std::find_if (c.begin(), c.end(), [&] (auto& y) { return by > 0 ? y->lane >= p->lane : y->lane > p->lane; });
+                    c.insert (spot, p);
+                }
+            });
+            addUndo ("moving " + p->desc.name, [this, was, sid = s->id] { putShape (sid, was); });
             return done();
         }
         closeWindow (id);
@@ -787,15 +864,17 @@ var Mixer::act (const var& w)
     {
         auto s = strip (what == "copyChain" ? w["to"].toString() : id);
         var from;
-        if (what == "copyChain") { if (auto* n = const_cast<Graph&> (engine.graph()).find (id)) from = chainVar (n->chain); }
-        else for (auto& c : *chains.getArray()) if (c["name"].toString() == w["name"].toString()) from = c["plugins"];
-        if (s == nullptr || ! from.isArray()) return fail ("That's gone");
+        if (what == "copyChain") { if (auto* n = const_cast<Graph&> (engine.graph()).find (id)) from = pack (*n); }
+        else for (auto& c : *chains.getArray()) if (c["name"].toString() == w["name"].toString()) from = c;
+        if (s == nullptr || ! from["plugins"].isArray()) return fail ("That's gone");
+        const auto was = shapeOf (s->id);
+        const auto knobsWere = knobs.count (s->id) ? knobs[s->id].clone() : var();
         juce::StringArray problems;
-        auto fresh = chainFrom (from, *s, true, &problems);
-        auto was = const_cast<Graph&> (engine.graph()).find (s->id)->chain;
-        for (auto& p : was) closeWindow (p->id);
-        change ({ s->id }, [&] (Graph& g) { g.find (s->id)->chain = fresh; });
-        addUndo ("the plugins on " + s->name, [this, was, sid = s->id] { change ({ sid }, [&] (Graph& g) { if (auto* n = g.find (sid)) { for (auto& p : n->chain) closeWindow (p->id); for (auto& p : was) p->prepare (engine.rate(), engine.block()); n->chain = was; } }); });
+        Node fresh { s, {}, {} };
+        unpack (s, from, true, fresh, &problems);
+        for (auto& p : was.chain) closeWindow (p->id);
+        change ({ s->id }, [&] (Graph& g) { auto* n = g.find (s->id); n->chain = fresh.chain; n->split = fresh.split; });
+        addUndo ("the plugins on " + s->name, [this, was, knobsWere, sid = s->id] { putShape (sid, was); const juce::ScopedLock l (lock); if (knobsWere.isArray()) knobs[sid] = knobsWere; else knobs.erase (sid); });
         done();
         return problems.isEmpty() ? good() : obj ({ { "ok", true }, { "note", problems.joinIntoString (". ") } });
     }
@@ -807,7 +886,7 @@ var Mixer::act (const var& w)
         if (called.isEmpty()) return fail ("Give it a name");
         auto& list = *chains.getArray();
         list.removeIf ([&] (const var& c) { return c["name"].toString() == called; });
-        if (fresh) list.add (obj ({ { "name", called }, { "plugins", chainVar (fresh->chain) } }));
+        if (fresh) { auto p = pack (*fresh); put (p, "name", called); list.add (p); }
         return done();
     }
 
@@ -817,6 +896,7 @@ var Mixer::act (const var& w)
         const bool ch = what == "addChannel";
         if (name().isEmpty()) return fail ("Give it a name");
         if (ch ? engine.graph().inputs.size() >= maxInputs : engine.graph().mixes.size() >= maxMixes) return fail (ch ? "Sixteen is the most" : "Eight is the most");
+        endSoundcheck ("The channels changed");
         auto s = std::make_shared<Strip> (ch ? Strip::input : Strip::mix, newId (ch ? "ch" : "mix"), name());
         if (! ch) s->fader.start (0);
         if (! ch) { const juce::ScopedLock l (lock); for (auto* n : const_cast<Graph&> (engine.graph()).all()) n->strip->send[engine.graph().mixes.size()].set (offDb); }
@@ -848,6 +928,7 @@ var Mixer::act (const var& w)
     {
         auto s = strip (id);
         if (s == nullptr || s->kind == Strip::fx || s->kind == Strip::main) return fail ("That one stays");
+        endSoundcheck ("The channels changed");
         const Graph was = engine.graph();
         for (auto& p : const_cast<Graph&> (was).find (id)->chain) closeWindow (p->id);
         int gone = -1;
@@ -896,13 +977,13 @@ var Mixer::act (const var& w)
     {
         const juce::ScopedLock l (lock);
         const auto now = juce::Time::getCurrentTime().formatted ("%d/%m/%Y");
-        if (auto* s = scene (id)) { put (*s, "values", capture()); put (*s, "when", now); sceneNow = id; return done(); }
+        if (auto* s = scene (id)) { put (*s, "values", capture()); put (*s, "when", now); put (*s, "targets", targets.clone()); sceneNow = id; return done(); }
         if (name().isEmpty()) return fail ("Give it a name");
         auto ticks = obj ({});
         for (auto* n : const_cast<Graph&> (engine.graph()).all())
             if (n->strip->kind != Strip::mix) { const bool m = n->strip->kind == Strip::main; put (ticks, n->strip->id, obj ({ { "fader", ! m }, { "mute", ! m }, { "pan", ! m }, { "plugins", false }, { "monitors", false } })); }
         const auto fresh = newId ("s");
-        scenes.getArray()->add (obj ({ { "id", fresh }, { "name", name() }, { "when", now }, { "glide", 4.0 }, { "ticks", ticks }, { "values", capture() } }));
+        scenes.getArray()->add (obj ({ { "id", fresh }, { "name", name() }, { "when", now }, { "glide", 4.0 }, { "ticks", ticks }, { "values", capture() }, { "targets", targets.clone() } }));
         sceneNow = fresh;
         done();
         return obj ({ { "ok", true }, { "id", fresh } });
@@ -913,7 +994,7 @@ var Mixer::act (const var& w)
         auto* s = scene (id);
         if (s == nullptr) return fail ("That scene's gone");
         if (what == "previewScene") return obj ({ { "ok", true }, { "moves", sceneMoves (*s, false) } });
-        if (what == "goScene") { const auto m = sceneMoves (*s, true); sceneNow = id; done(); return obj ({ { "ok", true }, { "moves", m } }); }
+        if (what == "goScene") { endSoundcheck ("The scene changed"); const auto m = sceneMoves (*s, true); if ((*s)["targets"].isObject()) targets = (*s)["targets"].clone(); sceneNow = id; done(); return obj ({ { "ok", true }, { "moves", m } }); }
         if (what == "deleteScene")
         {
             const auto was = scenes.clone();
@@ -939,6 +1020,8 @@ var Mixer::act (const var& w)
     //---------------- sound card
     if (what == "card")
     {
+        if (tape.recording()) return fail ("Stop recording first");
+        endSoundcheck ("The sound card changed");
         engine.sound.set (0, 0.05f);
         juce::Thread::sleep (engine.isRunning() ? 60 : 0);
         auto want = cardWant.isObject() ? cardWant.clone() : obj ({});

@@ -10,10 +10,13 @@ public:
     Server (Mixer&, int port, juce::File webFolder);    // webFolder: serve the screen from here while working on it
     ~Server();
     int port() const { return at; }
+    int phones (bool on);                               // the separate, limited way in for the band's phones. Returns its port
 private:
     Mixer& mixer;
     httplib::Server http;
     std::thread thread;
     int at = 0;
+    std::unique_ptr<httplib::Server> way;
+    std::thread wayThread;
     std::atomic<int> screens { 0 };      // times the screen has been opened
 };

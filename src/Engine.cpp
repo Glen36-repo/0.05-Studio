@@ -62,6 +62,39 @@ Slot::~Slot()
 
 void Slot::take (std::unique_ptr<juce::AudioPluginInstance> i) { inst = std::move (i); inst->addListener (this); }
 
+void Slot::audioProcessorParameterChanged (juce::AudioProcessor*, int which, float) { stale = true; moved = which; }
+
+void Crossover::set (float hz, double rate)
+{
+    if (juce::exactlyEqual (hz, at) && juce::exactlyEqual (rate, was)) return;
+    at = hz; was = rate;
+    const double w = juce::MathConstants<double>::twoPi * juce::jlimit (20.0, rate * 0.4, (double) hz) / rate, k = std::cos (w), al = std::sin (w) / std::sqrt (2.0), a0 = 1 + al;
+    for (int h = 0; h < 2; ++h)
+    {
+        const double b1 = h ? -(1 + k) : 1 - k;
+        c[h][0] = c[h][2] = std::abs (b1) / 2 / a0; c[h][1] = b1 / a0; c[h][3] = -2 * k / a0; c[h][4] = (1 - al) / a0;
+    }
+}
+
+void Crossover::run (float* low, float* high, int n, int ch)
+{
+    for (int half = 0; half < 2; ++half)
+        for (int twice = 0; twice < 2; ++twice)
+        {
+            float* d = half ? high : low;
+            auto& q = c[half]; auto& m = z[ch][half * 2 + twice];
+            for (int i = 0; i < n; ++i) { const double x = d[i], y = q[0] * x + m[0]; m[0] = q[1] * x - q[3] * y + m[1]; m[1] = q[2] * x - q[4] * y; d[i] = (float) y; }
+        }
+}
+
+void Strip::prepare (int block)
+{
+    buf.setSize (2, block); buf.clear();
+    for (auto& b : side) { b.setSize (2, block); b.clear(); }
+    for (auto& b : late) { b.setSize (2, longest); b.clear(); }
+    cross.clear();
+}
+
 void Slot::prepare (double rate, int block)
 {
     if (! working()) return;
@@ -93,8 +126,7 @@ void Engine::prepare (double rate, int block)
     soloBus.setSize (2, blockSize);
     for (auto* n : mine->all())
     {
-        n->strip->buf.setSize (2, blockSize);
-        n->strip->buf.clear();
+        n->strip->prepare (blockSize);
         for (auto& s : n->chain) s->prepare (rate, blockSize);
     }
     load = 0;
@@ -102,7 +134,7 @@ void Engine::prepare (double rate, int block)
 
 void Engine::setGraph (Graph g)
 {
-    for (auto* n : g.all()) if (n->strip->buf.getNumSamples() != blockSize) { n->strip->buf.setSize (2, blockSize); n->strip->buf.clear(); }
+    for (auto* n : g.all()) if (n->strip->buf.getNumSamples() != blockSize) n->strip->prepare (blockSize);
     auto next = std::make_unique<Graph> (std::move (g));
     live = next.get();
     old.emplace_back (std::move (mine), blocks.load());
@@ -197,7 +229,66 @@ void Engine::runChain (Node& node, int n)
 {
     auto& s = *node.strip;
     const auto dry = s.dry.step (n / sampleRate);
-    for (auto& slot : node.chain) runSlot (*slot, s.buf, s.stereo ? 2 : 1, n, 1.0f - dry.to);
+    const int width = s.stereo ? 2 : 1;
+    for (auto& slot : node.chain) if (! node.split.on || slot->lane == 0) runSlot (*slot, s.buf, width, n, 1.0f - dry.to);
+    if (! node.split.on) return;
+    runSplit (node, n, dry.to);
+    for (auto& slot : node.chain) if (slot->lane == 3) runSlot (*slot, s.buf, width, n, 1.0f - dry.to);
+}
+
+void Engine::runSplit (Node& node, int n, float dry)
+{
+    auto& s = *node.strip;
+    const int width = s.stereo ? 2 : 1;
+    const auto hz = s.hz.step (n / sampleRate);
+    int delay[2] {}; bool any[2] {}, working[2] {};
+    for (auto& slot : node.chain)
+        if (const int l = slot->lane - 1; l == 0 || l == 1) { any[l] = true; if (slot->active()) { working[l] = true; delay[l] += slot->delay(); } }
+
+    s.cross.set (hz.to, sampleRate);
+    for (int c = 0; c < width; ++c)
+    {
+        for (auto& b : s.side) b.copyFrom (c, 0, s.buf, c, 0, n);
+        if (node.split.byFrequency) s.cross.run (s.side[0].getWritePointer (c), s.side[1].getWritePointer (c), n, c);
+    }
+    for (auto& slot : node.chain) if (const int l = slot->lane - 1; l == 0 || l == 1) runSlot (*slot, s.side[l], width, n, 1.0f - dry);
+
+    // Side by side, an empty side is the plain sound on purpose, but one whose plugins are all off would only double it.
+    const float ease = 1.0f - std::exp (-(float) n / (0.01f * (float) sampleRate)), pass0 = s.pass;
+    const bool through = ! node.split.byFrequency && ! working[0] && ! working[1];
+    s.pass += ((through ? 1.0f : dry) - s.pass) * ease;
+    if (std::abs (s.pass - (through ? 1.0f : dry)) < 0.001f) s.pass = through ? 1.0f : dry;
+    float g0[2], g1[2];
+    for (int l = 0; l < 2; ++l)
+    {
+        const float want = node.split.byFrequency || ! any[l] || working[l] ? 1.0f : 0.0f, was = s.gate[l];
+        s.gate[l] = std::abs (want - was) < 0.001f ? want : was + (want - was) * ease;
+        const auto lev = s.lane[l].step (n / sampleRate);
+        g0[l] = was * dbGain (lev.from); g1[l] = s.gate[l] * dbGain (lev.to);
+
+        // hold the quicker side back, so the two line up
+        const int hold = juce::jlimit (0, Strip::longest - n - 1, juce::jmax (delay[0], delay[1]) - delay[l]);
+        for (int c = 0; c < width; ++c)
+        {
+            float *d = s.side[l].getWritePointer (c), *line = s.late[l].getWritePointer (c);
+            for (int i = 0; i < n; ++i) { const int at = (s.lateAt + i) & (Strip::longest - 1); line[at] = d[i]; d[i] = line[(at - hold) & (Strip::longest - 1)]; }
+        }
+    }
+    s.lateAt = (s.lateAt + n) & (Strip::longest - 1);
+    for (int c = 0; c < width; ++c)
+    {
+        float* d = s.buf.getWritePointer (c);
+        ramp (d, n, pass0, s.pass);
+        for (int l = 0; l < 2; ++l) addRamp (d, s.side[l].getReadPointer (c), n, g0[l] * (1 - pass0), g1[l] * (1 - s.pass));
+    }
+}
+
+bool Engine::nextFrame (LevelFrame& f)
+{
+    const auto r = fifo.read (1);
+    if (r.blockSize1 == 0) return false;
+    f = frames[r.startIndex1];
+    return true;
 }
 
 void Engine::toOutput (Strip& s, float* const* out, int numOut, int off, int n, bool mono)
@@ -286,11 +377,31 @@ void Engine::chunk (const float* const* in, int numIn, float* const* out, int nu
             if (from >= 0 && from < numIn && in[from] != nullptr) juce::FloatVectorOperations::copy (d, in[from] + off, n);
             else juce::FloatVectorOperations::clear (d, n);
             if (! std::isfinite (peakOf (d, n))) juce::FloatVectorOperations::clear (d, n);
+            if (c == 0 || s.stereo) s.rawPeak = juce::jmax (s.rawPeak, peakOf (d, n));
             ramp (d, n, dbGain (trim.from), dbGain (trim.to));
             s.inMeter.feed (c, peakOf (d, n), fall);
         }
         runChain (node, n);
+        for (int c = 0; c < (s.stereo ? 2 : 1); ++c) { const float* d = s.buf.getReadPointer (c); for (int i = 0; i < n; ++i) s.energy += (double) d[i] * d[i]; }
         feed (s);
+    }
+    if (frameSamples += n; frameSamples >= (int) (sampleRate / 20))
+    {
+        const auto w = fifo.write (1);
+        auto* fr = w.blockSize1 > 0 ? &frames[w.startIndex1] : nullptr;
+        if (fr) { fr->secs = frameSamples / sampleRate; fr->count = 0; }
+        for (auto& node : g.inputs)
+        {
+            auto& s = *node.strip;
+            if (fr && fr->count < maxInputs)
+            {
+                fr->num[fr->count] = s.num;
+                fr->db[fr->count] = (float) (10 * std::log10 (s.energy / frameSamples + 1e-12));
+                fr->peak[fr->count++] = juce::Decibels::gainToDecibels (s.rawPeak, -120.0f);
+            }
+            s.energy = 0; s.rawPeak = 0;
+        }
+        frameSamples = 0;
     }
 
     for (size_t f = 0; f < g.fx.size(); ++f)

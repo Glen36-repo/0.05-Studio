@@ -13,12 +13,21 @@ One of three: **Auto Mix Live** (0.05-auto-mix) looks after the StudioLive 24R a
 
 The sound is always off when it opens. STOP turns it off straight away.
 
+## AUTO
+Bring the faders up roughly, then AUTO > START and play. It listens to each part after its plugins, moves faders 6 dB at most, builds the monitor mixes, then locks. Undo puts everything back. Learn saves the mix you have as the targets for the scene you're in.
+
+## Phones
+Monitors > Phones, then each person scans their own code on the same Wi-Fi. A phone can only change its own monitor. The installer lets it through Windows Firewall, for the local network only.
+
+## Recordings
+Kept in Music, 0.05 Studio Mix Live, a folder for each. The band's mics are off while one plays back, and AUTO works on it too.
+
 ## Not in this version
-AUTO soundcheck, Learn, Analyse, splits, big knobs, phone mixes, recording. The Studio 192's preamps are still set in Universal Control.
+The room mic and FOH level step that Auto Mix Live has, as the Studio 192 has no input left for a mic. A foot pedal. The Studio 192's preamps are still set in Universal Control.
 
 ## Building
 CMake 3.22+ and Visual Studio 2022 with C++. `.github/workflows/build.yml` has every step, including the WebView2 package. On Linux it builds and runs with a pretend sound card: `cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && ninja -C build && python -m pytest tests`.
 
 `--pretend` runs it with a made-up band. `--web web` serves the screen from the folder while it's being worked on.
 
-Private, for the band. Uses JUCE (AGPLv3 or its own licence), Steinberg's ASIO SDK and VST3 SDK, and cpp-httplib (MIT): check their licences before giving it to anyone else. ASIO and VST are trademarks of Steinberg Media Technologies GmbH.
+Private, for the band. Uses JUCE (AGPLv3 or its own licence), Steinberg's ASIO SDK and VST3 SDK, cpp-httplib (MIT) and qrcode-generator (MIT): check their licences before giving it to anyone else. ASIO and VST are trademarks of Steinberg Media Technologies GmbH.

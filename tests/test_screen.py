@@ -84,3 +84,66 @@ def test_rename_and_repatch(app, page):  # noqa: F811
     assert app.wait(lambda: app.strip("ch1")["in"] == 9)
     page.click("nav [data-view=Mix]")
     assert page.locator(".strip .name").first.inner_text() == "GUEST <B>"
+
+
+def test_soundcheck_from_the_auto_button(app, page):  # noqa: F811
+    page.click("#autobtn")
+    page.click("[data-do=bringUp]")
+    page.click("dialog .go")
+    assert app.wait(lambda: app.strip("ch1")["fader"] == -12)
+    page.click('[data-pickmode="1"]')
+    page.click("[data-do=startCheck]")
+    page.wait_for_selector("#cprompt h2")
+    assert page.locator("#cprompt h2").inner_text() == "DRUMS"
+    page.click('[data-press="skip"]')
+    page.wait_for_function("document.querySelector('#cprompt h2').textContent === 'BASS'")
+    page.click('[data-card="ch4"]')
+    assert app.wait(lambda: app.meters()["check"]["cards"][3]["state"] == "skipped")
+    page.click('[data-press="lock"]')
+    page.wait_for_function("document.querySelector('#cprompt h2').textContent === 'LOCKED'")
+    page.click("[data-do=closeCheck]")
+    page.wait_for_selector("[data-do=learn]")
+
+
+def test_split_and_a_big_knob(app, page):  # noqa: F811
+    r = app.ok("addPlugin", id="ch6", plugin=app.plugin("Test Kit"))
+    page.click('.name[data-rack="ch6"]')
+    page.click("[data-do=split]")
+    page.wait_for_selector(".split")
+    page.click('.card [data-do=movePlugin][data-by="1"]')
+    page.wait_for_selector(".lanerow")
+    assert app.strip("ch6")["plugins"][0]["lane"] == 1
+    page.click('[data-freq="1"]')
+    assert app.wait(lambda: app.strip("ch6")["split"]["freq"])
+    page.click('[data-editknob="0"]')
+    page.fill("dialog input[type=text]", "boom")
+    app.ok("turn", id=r["slot"], index=1, to=0.4)
+    page.wait_for_selector("#kadd:not([disabled])")
+    page.click("#kadd")
+    assert app.wait(lambda: len(app.strip("ch6")["knobs"][0]["targets"]) == 1)
+    assert app.strip("ch6")["knobs"][0]["name"].upper() == "BOOM"
+    page.click("dialog [data-close]")
+    page.wait_for_selector('.knob[data-knob="ch6/knob/0"]')
+    drag(page, '.knob[data-knob="ch6/knob/0"]', -60)
+    assert app.wait(lambda: app.strip("ch6")["knobs"][0]["value"] > 0.6)
+
+
+def test_a_phone_moves_only_its_own_monitor(app, page):  # noqa: F811
+    page.click("nav [data-view=Monitors]")
+    page.click("[data-do=phones]")
+    page.wait_for_selector(".qr svg")
+    url = next(t for t in page.locator("dialog span.soft").all_inner_texts() if t.startswith("http"))
+    key = url.split("#")[1]
+    ph = page.context.browser.new_page(viewport={"width": 390, "height": 844})
+    ph.goto(f"http://127.0.0.1:{app.state()['phones']}/#{key}")
+    ph.wait_for_selector('.s[data-id="ch6"]')
+    b = ph.locator('.s[data-id="ch6"] i').bounding_box()
+    ph.mouse.move(b["x"] + 5, b["y"] + 5)
+    ph.mouse.down()
+    ph.mouse.move(b["x"] + 40, b["y"] + 5)
+    ph.mouse.move(b["x"] + 200, b["y"] + 5)
+    ph.mouse.up()
+    assert app.wait(lambda: app.strip("ch6")["sends"][0] > -40)
+    assert app.strip("ch6")["sends"][1] == -100
+    page.click("[data-off2]")
+    ph.wait_for_function("document.querySelector('#msg').textContent.includes('reach')", timeout=15000)

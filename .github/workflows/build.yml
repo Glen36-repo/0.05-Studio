@@ -28,7 +28,7 @@ jobs:
           cmake --build build --config Release --parallel
       - name: Check the sums
         shell: bash
-        run: ./build/EngineTests_artefacts/Release/EngineTests.exe
+        run: ./build/EngineTests_artefacts/Release/EngineTests.exe && ./build/Release/SoundcheckTests.exe
       - name: Register the pretend ASIO driver
         shell: pwsh
         run: |

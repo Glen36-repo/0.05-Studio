@@ -47,6 +47,8 @@ struct Slot : private juce::AudioProcessorListener
     std::atomic<int> fault { fine };
     std::atomic<int> latency { 0 }, measured { -1 };     // samples: what it says, and what we measured
     std::atomic<bool> changed { false };
+    std::atomic<int> lane { 0 };                         // 0 before the split, 1 and 2 its two sides, 3 after it
+    std::atomic<int> moved { -1 };                       // which of its own settings was last moved
     juce::AudioBuffer<float> work;
     juce::MidiBuffer midi;
 
@@ -56,7 +58,7 @@ struct Slot : private juce::AudioProcessorListener
     void prepare (double rate, int block);
     void take (std::unique_ptr<juce::AudioPluginInstance>);
 private:
-    void audioProcessorParameterChanged (juce::AudioProcessor*, int, float) override { stale = true; }
+    void audioProcessorParameterChanged (juce::AudioProcessor*, int which, float) override;
     void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails& d) override { stale = true; if (d.latencyChanged) changed = true; }
 };
 
@@ -66,13 +68,25 @@ struct Meter
     void feed (int ch, float p, float fall) { peak[ch] = juce::jmax (p, peak[ch].load() * fall); }
 };
 
+// Splits the sound at a frequency so the two halves add back up flat (Linkwitz-Riley, 24 dB an octave).
+struct Crossover
+{
+    void set (float hz, double rate);
+    void run (float* low, float* high, int n, int ch);
+    void clear() { for (auto& a : z) for (auto& b : a) for (auto& c : b) c = 0; }
+private:
+    float at = 0; double was = 0;
+    double c[2][5] {}, z[2][4][2] {};                    // channel, the four filters, their memory
+};
+
 struct Strip
 {
     enum Kind { input, fx, main, mix };
-    Strip (Kind k, juce::String i, juce::String n) : kind (k), id (std::move (i)), name (std::move (n)), stereo (k == fx || k == main)
+    Strip (Kind k, juce::String i, juce::String n) : kind (k), id (std::move (i)), name (std::move (n)), stereo (k == fx || k == main), num (++count)
     {
         for (auto& p : send) p.start (offDb);
         for (auto& p : fxSend) p.start (offDb);
+        for (auto& p : knob) p.start (0.5f);
     }
     const Kind kind;
     const juce::String id;
@@ -84,13 +98,35 @@ struct Strip
     Param duck { 1.0f };                                 // drops the strip for a moment while its chain changes
     Meter inMeter, outMeter;
     std::atomic<float> limiting { 1.0f };
+    Param hz { 250.0f }, lane[2], knob[8];               // the split's crossover and side levels; big knobs, 0 to 1
+    const int num;                                       // never used twice
 
     // audio thread only
-    juce::AudioBuffer<float> buf;
-    float limit = 1.0f;
+    static constexpr int longest = 16384;                // most delay a split can make up, about a third of a second
+    void prepare (int block);
+    juce::AudioBuffer<float> buf, side[2], late[2];
+    Crossover cross;
+    int lateAt = 0;
+    float limit = 1.0f, gate[2] { 1, 1 }, pass = 1;
+    double energy = 0;
+    float rawPeak = 0;
+private:
+    static inline std::atomic<int> count { 0 };
 };
 
-struct Node { std::shared_ptr<Strip> strip; std::vector<std::shared_ptr<Slot>> chain; };
+struct Split { bool on = false, byFrequency = false; };
+struct Node { std::shared_ptr<Strip> strip; std::vector<std::shared_ptr<Slot>> chain; Split split; };
+
+// Delay through a chain in samples. In a split the slowest side counts, as the other side is held back to match.
+inline int chainDelay (const Node& n)
+{
+    int d[4] {};
+    for (auto& s : n.chain) if (s->active()) d[n.split.on ? s->lane.load() : 0] += s->delay();
+    return d[0] + juce::jmax (d[1], d[2]) + d[3];
+}
+
+// Levels for the soundcheck, 20 times a second: each channel after its plugins and before its fader.
+struct LevelFrame { double secs = 0; int count = 0, num[maxInputs] {}; float db[maxInputs] {}, peak[maxInputs] {}; };
 
 // Everything the audio thread needs, never changed once handed over: a change makes a new one.
 struct Graph
@@ -129,11 +165,13 @@ public:
     std::atomic<int> late { 0 };                         // blocks that took too long
     std::atomic<juce::int64> blocks { 0 };
     std::vector<std::unique_ptr<std::atomic<float>>> inputPeaks;
+    bool nextFrame (LevelFrame&);                        // message thread: false when there's no more
 
 private:
     juce::Optional<PositionInfo> getPosition() const override;
     void chunk (const float* const* in, int numIn, float* const* out, int numOut, int off, int n);
     void runChain (Node&, int n);
+    void runSplit (Node&, int n, float dry);
     void runSlot (Slot&, juce::AudioBuffer<float>&, int width, int n, float dry);
     void toOutput (Strip&, float* const* out, int numOut, int off, int n, bool mono);
     int groupOf (char part) const { return part == 'v' ? 0 : part == 'g' ? 1 : part == 'f' ? 2 : -1; }
@@ -149,5 +187,7 @@ private:
     Param::Ramp groupRamp[numGroups] {}, soundRamp {};
     double toneAt = 0, beat = 0;
     juce::int64 samples = 0;
-    int toneLeft = 0, toneOut = -1;
+    int toneLeft = 0, toneOut = -1, frameSamples = 0;
+    juce::AbstractFifo fifo { 64 };
+    LevelFrame frames[64];
 };

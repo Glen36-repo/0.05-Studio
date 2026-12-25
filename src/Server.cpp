@@ -4,6 +4,28 @@ using juce::String; using juce::var;
 
 static void json (httplib::Response& r, const var& v) { r.set_content (juce::JSON::toString (v, true).toStdString(), "application/json"); }
 
+// Where phones can find this PC, likeliest first.
+static var addresses()
+{
+    juce::Array<var> a;
+    for (auto& ip : juce::IPAddress::getAllAddresses (false))
+        if (const auto s = ip.toString(); s.startsWith ("192.168.") || s.startsWith ("10.") || s.startsWith ("172.") || s.startsWith ("169.254.")) a.insert (s.startsWith ("192.168.") ? 0 : -1, s);
+    return a;
+}
+
+static bool asset (const String& name, const char* type, httplib::Response& r)
+{
+    for (int i = 0; i < web::namedResourceListSize; ++i)
+        if (name == web::getNamedResourceOriginalFilename (web::namedResourceList[i]))
+        {
+            int size = 0;
+            const auto* d = web::getNamedResource (web::namedResourceList[i], size);
+            r.set_content (d, (size_t) size, type);
+            return true;
+        }
+    return false;
+}
+
 // Runs on the message thread, where plugins and the sound card have to be handled, and waits for the answer.
 static var onMessageThread (std::function<var()> f)
 {
@@ -30,7 +52,7 @@ Server::Server (Mixer& m, int port, juce::File folder) : mixer (m)
     http.set_keep_alive_max_count (100000);
     http.set_tcp_nodelay (true);
 
-    http.Get ("/api/state", [this] (auto&, auto& r) { auto s = mixer.state(); s.getDynamicObject()->setProperty ("screens", screens.load()); json (r, s); });
+    http.Get ("/api/state", [this] (auto&, auto& r) { auto s = mixer.state(); s.getDynamicObject()->setProperty ("screens", screens.load()); auto a = addresses(); if ((bool) s["pretend"]) a.append ("127.0.0.1"); s.getDynamicObject()->setProperty ("addresses", a); json (r, s); });
     http.Get ("/api/meters", [this] (auto&, auto& r) { json (r, mixer.meters()); });
     http.Get ("/api/plugins", [this] (auto&, auto& r) { json (r, mixer.pluginList()); });
     http.Post ("/api/set", [this] (auto& q, auto& r)
@@ -55,19 +77,47 @@ Server::Server (Mixer& m, int port, juce::File folder) : mixer (m)
             juce::MemoryBlock b;
             if (folder.getChildFile (name).loadFileAsData (b)) { r.set_content ((const char*) b.getData(), b.getSize(), type); return; }
         }
-        for (int i = 0; i < web::namedResourceListSize; ++i)
-            if (name == web::getNamedResourceOriginalFilename (web::namedResourceList[i]))
-            {
-                int size = 0;
-                const auto* d = web::getNamedResource (web::namedResourceList[i], size);
-                r.set_content (d, (size_t) size, type);
-                return;
-            }
-        r.status = 404;
+        if (! asset (name, type, r)) r.status = 404;
     });
 
+    mixer.phones = [this] (bool on) { return phones (on); };
     for (int p = port; p < port + 20 && at == 0; ++p) if (http.bind_to_port ("127.0.0.1", p)) at = p;
     if (at != 0) thread = std::thread ([this] { http.listen_after_bind(); });
 }
 
-Server::~Server() { http.stop(); if (thread.joinable()) thread.join(); }
+Server::~Server() { mixer.phones = nullptr; phones (false); http.stop(); if (thread.joinable()) thread.join(); }
+
+// Serves one page and one address, and nothing works without a mix's own key. Off until Glen turns it on.
+int Server::phones (bool on)
+{
+    if (way) { way->stop(); if (wayThread.joinable()) wayThread.join(); way.reset(); }
+    if (! on) return 0;
+    way = std::make_unique<httplib::Server>();
+    way->set_pre_routing_handler ([] (const httplib::Request& q, httplib::Response& r)
+    {
+        const juce::IPAddress a (String (q.remote_addr));
+        const bool home = a.address[0] == 127 || a.address[0] == 10 || (a.address[0] == 192 && a.address[1] == 168) || (a.address[0] == 172 && a.address[1] >= 16 && a.address[1] < 32) || (a.address[0] == 169 && a.address[1] == 254);
+        if (home && (q.method == "GET" || (q.method == "POST" && q.get_header_value ("X-Studio") == "1"))) return httplib::Server::HandlerResponse::Unhandled;
+        r.status = 403;
+        return httplib::Server::HandlerResponse::Handled;
+    });
+    way->set_payload_max_length (20000);
+    way->set_tcp_nodelay (true);
+    auto page = [] (const char* name, const char* type) { return [name, type] (const httplib::Request&, httplib::Response& r) { r.set_header ("Cache-Control", "no-store"); r.set_header ("Referrer-Policy", "no-referrer"); asset (name, type, r); }; };
+    way->Get ("/", page ("phone.html", "text/html; charset=utf-8"));
+    way->Get ("/phone.js", page ("phone.js", "text/javascript"));
+    auto refuse = [] (httplib::Response& r) { std::this_thread::sleep_for (std::chrono::milliseconds (300)); r.status = 403; };
+    way->Get ("/api/me", [this, refuse] (const httplib::Request& q, httplib::Response& r) { const auto v = mixer.phone (String (q.get_header_value ("X-Key"))); if (v.isObject()) json (r, v); else refuse (r); });
+    way->Post ("/api/me", [this, refuse] (const httplib::Request& q, httplib::Response& r)
+    {
+        const String key (q.get_header_value ("X-Key"));
+        if (! mixer.phone (key).isObject()) return refuse (r);
+        const auto e = mixer.phoneSet (key, juce::JSON::parse (String::fromUTF8 (q.body.data(), (int) q.body.size())));
+        json (r, e.isEmpty() ? juce::JSON::parse ("{\"ok\":true}") : Mixer::fail (e));
+    });
+    int p = 8776;
+    while (p < 8786 && ! way->bind_to_port ("0.0.0.0", p)) ++p;
+    if (p == 8786) { way.reset(); return 0; }
+    wayThread = std::thread ([this] { way->listen_after_bind(); });
+    return p;
+}

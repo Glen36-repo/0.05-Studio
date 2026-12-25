@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#121218">
+<title>0.05 My monitor</title>
+<style>
+.v { --col: #ff7ac0; } .g { --col: #57d97c; } .b { --col: #ffab3d; } .d { --col: #3fd2cf; } .f { --col: #c3a4ff; } .o { --col: #a9b4c8; }
+:root { color-scheme: dark; } * { box-sizing: border-box; } [hidden] { display: none !important; }
+body { margin: 0; min-height: 100dvh; background: #08080b; color: #e4e4ea; font: 16px/1.4 Inter, system-ui, sans-serif; font-variant-numeric: tabular-nums; display: flex; flex-direction: column; user-select: none; -webkit-user-select: none; }
+header { padding: max(16px, env(safe-area-inset-top)) 20px 12px; display: flex; align-items: baseline; justify-content: space-between; background: #121218; border-bottom: 1px solid #24242e; }
+h1 { margin: 2px 0 0; font-size: 28px; } small { color: #b4b4c2; font-size: 13px; }
+main { flex: 1; padding: 16px 20px; display: flex; flex-direction: column; gap: 14px; }
+.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #37d67a; margin-right: 6px; } .bad .dot { background: #ff5a4f; }
+.s { touch-action: pan-y; } .s div { display: flex; justify-content: space-between; font-weight: 700; } .s span { color: var(--col); }
+.s i { display: block; height: 14px; border-radius: 7px; margin: 14px 0; position: relative; background: linear-gradient(to right, var(--col) calc(var(--pos) * 100%), #2c2c37 0); }
+.s i::after { content: ""; position: absolute; left: calc(var(--pos) * 100%); top: -11px; width: 36px; height: 36px; margin-left: -18px; border-radius: 50%; background: #d8d8e2; box-shadow: 0 2px 6px #000a; }
+.me { padding: 16px; border-radius: 12px; background: #2a2612; border: 2px solid #ffd23a; --col: #ffd23a; font-size: 20px; } .me i { height: 20px; border-radius: 10px; } .me i::after { top: -12px; width: 44px; height: 44px; margin-left: -22px; }
+footer { padding: 12px 20px max(20px, env(safe-area-inset-bottom)); display: grid; grid-template-columns: 1fr 1fr; gap: 10px; position: sticky; bottom: 0; background: #08080bee; }
+button { min-height: 56px; border-radius: 10px; border: 1px solid #44444f; background: #1c1c25; color: #fff; font: inherit; font-weight: 700; } button.on { background: #c62f27; border-color: #ff5a4f; }
+#msg { padding: 40px 20px; text-align: center; }
+</style>
+</head>
+<body>
+<header><div><small>My monitor</small><h1 id="who">&nbsp;</h1></div><small id="state"></small></header>
+<div id="msg" role="alert" hidden></div>
+<main id="main"></main>
+<footer id="foot" hidden><button id="auto">Back to Auto</button><button id="mute">Mute my speaker</button></footer>
+<script src="phone.js"></script>
+</body>
+</html>

@@ -5,13 +5,13 @@ Owner: Glen (bass, sound, lights). Plain, short Australian English on screen. Th
 ## Rules that must not be loosened
 - Sound is off when it opens, and after the sound card stops or changes. Only Glen turns it on. STOP always works, locked or not.
 - Every output has a limit, and nothing over full scale or not a number ever leaves. New channels, sends and scenes never start louder than off.
-- Nothing moves by itself yet. A scene shows what it will change first.
+- Faders move by themselves only while a soundcheck runs, 6 dB either way at most, and monitor sends only when a mix is built. After that nothing does. Any feedback puts back what was turned up. A scene shows what it will change first.
 - A plugin that crashes or makes bad sound is switched off and its channel carries on.
-- The screen is served to this PC only. Phones need a separate, limited way in.
+- The screen is served to this PC only. Phones have a separate way in (`Server::phones`): off by default, home network only, one mix per key, nothing else. Don't add to it without Glen's OK.
 - It never touches the Studio 192's own mixer or preamps.
 
 ## Layout
-`src/Engine` the sound (no files, no screen), `src/Mixer` everything around it (card, plugins, scenes, undo, saving), `src/Plugins` finding VST3s in a separate copy of the program, `src/Server` the screen's way in, `src/Main` windows and options, `src/Pretend.h` made-up card and band, `web/` screen (no build step), `testplugins/` plugins that misbehave.
+`src/Engine` the sound (no files, no screen), `src/Mixer` everything around it (card, plugins, scenes, undo, saving), `src/Auto` soundcheck, monitors, knobs, phones and recording inside the mixer, `src/Soundcheck` + `src/Levels.h` the sums (no JUCE, no clock: test with made-up bands), `src/Tape` recording, `src/Plugins` finding VST3s in a separate copy of the program, `src/Server` the screen's way in, `src/Main` windows and options, `src/Pretend.h` made-up card and band, `web/` screen (no build step), `testplugins/` plugins that misbehave.
 
 ## Traps
 - `Engine::process` runs on the audio thread: no locks, waiting or allocating. Shape changes go through `Mixer::change`, which hands over a new `Graph`.
@@ -23,5 +23,10 @@ Owner: Glen (bass, sound, lights). Plain, short Australian English on screen. Th
 - Mix numbers in sends are positions in the list of mixes, so removing a mix shifts them. `remove` handles it.
 - Plugins run inside this program. One that corrupts memory or crashes on its own thread can still take it down.
 
+- JUCE's `var[i]` crashes on something that isn't a list. Use `json::nth`.
+- A slot's `lane`: 0 before the split, 1 and 2 its sides, 3 after. The chain stays sorted by it. Undo a chain with `shapeOf` / `putShape`, not the chain alone.
+- Clicks are lost if the screen redraws between press and release: `held` stops that.
+- Instruments are averaged over 0.4 s before the soundcheck sees them, or drums never count as playing.
+
 ## Checks
-`ninja -C build && ./build/EngineTests_artefacts/Release/EngineTests && python -m pytest -q tests`. Windows-only tests need the pretend ASIO driver (see the workflow).
+`ninja -C build && ./build/EngineTests_artefacts/Release/EngineTests && ./build/SoundcheckTests && python -m pytest -q tests`. `python tools/hammer.py` makes random changes for a couple of minutes. Windows-only tests need the pretend ASIO driver (see the workflow).

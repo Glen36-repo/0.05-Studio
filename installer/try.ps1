@@ -6,6 +6,7 @@ $exe = Join-Path $app "0.05 Studio Mix Live.exe"
 $p = Start-Process $Setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
 if ($p.ExitCode -ne 0) { throw "install failed ($($p.ExitCode))" }
 if (-not (Test-Path $exe)) { throw "the program is missing" }
+if (-not (Get-NetFirewallRule -DisplayName "0.05 Studio Mix Live" -ErrorAction SilentlyContinue)) { throw "no firewall rule for the phones" }
 Write-Host "Installed"
 
 $data = Join-Path $env:TEMP "studio-try"
@@ -33,4 +34,5 @@ Write-Host "Window opened with the screen in it, closed and saved"
 $p = Start-Process (Join-Path $app "unins000.exe") -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
 Start-Sleep 3
 if (Test-Path $exe) { throw "uninstall left the program behind" }
+if (Get-NetFirewallRule -DisplayName "0.05 Studio Mix Live" -ErrorAction SilentlyContinue) { throw "uninstall left the firewall rule" }
 Write-Host "Uninstalled cleanly"

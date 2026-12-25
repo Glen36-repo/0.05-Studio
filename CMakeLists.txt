@@ -27,11 +27,11 @@ file(GLOB WEB_FILES CONFIGURE_DEPENDS web/*)
 juce_add_binary_data(WebData HEADER_NAME WebData.h NAMESPACE web SOURCES ${WEB_FILES})
 set_target_properties(WebData PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
-set(CORE src/Engine.cpp src/Mixer.cpp src/Plugins.cpp)
+set(CORE src/Engine.cpp src/Mixer.cpp src/Auto.cpp src/Plugins.cpp src/Soundcheck.cpp src/Tape.cpp)
 set(COMMON_DEFS JUCE_PLUGINHOST_VST3=1 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0
   JUCE_REPORT_APP_USAGE=0 JUCE_MODAL_LOOPS_PERMITTED=0 JUCE_STRICT_REFCOUNTEDPOINTER=1
   APP_VERSION="${APP_VERSION}")
-set(JUCE_LIBS juce::juce_audio_devices juce::juce_audio_processors juce::juce_gui_extra)
+set(JUCE_LIBS juce::juce_audio_devices juce::juce_audio_formats juce::juce_audio_processors juce::juce_gui_extra)
 
 target_sources(StudioMix PRIVATE src/Main.cpp src/Server.cpp ${CORE})
 target_compile_definitions(StudioMix PRIVATE ${COMMON_DEFS} JUCE_WEB_BROWSER=${ON_WINDOWS})
@@ -51,6 +51,7 @@ if(STUDIO_TESTS)
   target_sources(EngineTests PRIVATE tests/engine_tests.cpp src/Engine.cpp)
   target_compile_definitions(EngineTests PRIVATE ${COMMON_DEFS} JUCE_WEB_BROWSER=0)
   target_link_libraries(EngineTests PRIVATE ${JUCE_LIBS} juce::juce_recommended_config_flags)
+  add_executable(SoundcheckTests tests/soundcheck_tests.cpp src/Soundcheck.cpp)
   foreach(P IN ITEMS Kit Stereo)
     string(SUBSTRING ${P} 0 1 LETTER)
     juce_add_plugin(Test${P} PRODUCT_NAME "Test ${P}" COMPANY_NAME "Zero Five Test" FORMATS VST3 VST3_AUTO_MANIFEST FALSE

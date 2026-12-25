@@ -312,3 +312,190 @@ def test_a_removed_plugin_can_be_forgotten(app):
     time.sleep(0.5)
     app.ok("tap")
     assert app.meters()["running"]
+
+
+UP = dict(ch1__fader=-6, ch2__fader=-2, ch3__fader=-3, ch4__fader=-12, ch5__fader=-9, ch6__fader=-12, ch7__fader=-12, main__fader=-6)
+
+
+def test_auto_sets_the_faders_builds_the_monitors_and_locks(app):
+    app.set(**UP)
+    assert app.do("learn")["error"].startswith("Only")
+    app.ok("startCheck", steps=False, monitors=True)
+    assert app.wait(lambda: app.meters()["check"]["state"] != "running", 90), app.meters()["check"]
+    c = app.meters()["check"]
+    assert c["state"] == "locked", c
+    s = {x["id"]: x for x in app.state()["inputs"]}
+    assert all(abs(s[k.split("__")[0]]["fader"] - v) <= 6.05 for k, v in UP.items() if k != "main__fader")
+    assert app.wait(lambda: len(app.meters()["off"]) == 7, 10)
+    off = app.meters()["off"]
+    done = [x["id"] for x in c["cards"] if x["state"] == "set" and "limit" not in x["note"]]
+    assert len(done) >= 4 and all(abs(off[i]) < 2.5 for i in done), (off, c["cards"])
+    # his own voice well over the others in his own speaker, and it's the other way round in Chris's
+    sends = {i: x["sends"] for i, x in s.items()}
+    assert sends["ch1"][0] > sends["ch1"][1] + 5 and sends["ch2"][1] > sends["ch2"][0] + 5
+    app.ok("closeCheck")
+    app.ok("undo")
+    assert app.strip("ch1")["fader"] == -6 and app.strip("ch1")["sends"][0] == -100
+
+
+def test_learn_analyse_fix_and_keep(app):
+    app.set(**UP)
+    assert app.wait(lambda: app.do("analyse")["ok"], 40)
+    app.ok("learn")
+    app.ok("analyse")
+    assert app.state()["finds"]["list"] == [f for f in app.state()["finds"]["list"] if not f["moves"]]
+    app.set(ch3__fader=-9)
+    app.ok("analyse")
+    f = next(f for f in app.state()["finds"]["list"] if f["id"] == "level:ch3")
+    app.ok("fix", id="level:ch3")
+    assert app.strip("ch3")["fader"] == pytest.approx(-3, abs=0.7) and f["moves"][0]["by"] == pytest.approx(6, abs=0.7)
+    app.set(ch3__fader=-6)
+    app.ok("analyse")
+    was = app.strip("ch3")["target"]
+    app.ok("keep", id="level:ch3")
+    assert app.strip("ch3")["target"] == pytest.approx(was - 3, abs=0.7)
+
+
+def test_moving_a_fader_by_hand_or_stop_ends_its_part_in_auto(app):
+    app.set(**UP)
+    app.ok("startCheck", steps=True, monitors=False)
+    assert app.meters()["check"]["prompt"]["big"] == "DRUMS"
+    app.ok("check", button="skip")
+    assert app.meters()["check"]["prompt"]["big"] == "BASS"
+    assert not app.do("check", button="goto", step=6)["ok"]
+    app.ok("stop")
+    assert app.meters()["check"]["state"] == "stopped"
+
+
+def test_split_lines_up_a_late_side_and_undo_works(app):
+    app.set(ch6__fader=0, main__fader=0)
+    app.ok("sound", on=True)
+    dry = app.out("ch6")
+    r = app.ok("addPlugin", id="ch6", plugin=app.plugin("Test Kit"))
+    app.ok("split", id="ch6", on=True, freq=False)
+    assert app.out("ch6") == pytest.approx(dry, abs=1)
+    app.ok("movePlugin", id=r["slot"], by=1)
+    assert app.strip("ch6")["plugins"][0]["lane"] == 1
+    assert app.out("ch6") == pytest.approx(dry + 6, abs=1)          # the plain side and this one together
+    app.ok("turn", id=r["slot"], index=0, to=1 / 5)                 # 10 ms late: a 55 Hz note would half cancel if it wasn't lined up
+    assert app.wait(lambda: abs(app.strip("ch6")["ms"] - 10) < 0.01)
+    assert app.out("ch6") == pytest.approx(dry + 6, abs=1)
+    b = app.ok("addPlugin", id="ch6", plugin=app.plugin("Test Stereo"), lane=2)
+    app.ok("addPlugin", id="ch6", plugin=app.plugin("Test Stereo"), lane=3)
+    assert [p["lane"] for p in app.strip("ch6")["plugins"]] == [1, 2, 3]
+    app.ok("split", id="ch6", on=True, freq=True)
+    app.set(ch6__hz=1000, ch6__lane__0=-3)
+    assert app.out("ch6") == pytest.approx(dry - 3, abs=1.2)
+    time.sleep(2.5)
+    app.kill()
+    app.start()
+    s = app.strip("ch6")
+    assert s["split"] == {"on": True, "freq": True, "hz": 1000, "levels": [-3, 0]} and [p["lane"] for p in s["plugins"]] == [1, 2, 3] and s["plugins"][1]["id"] == b["slot"]
+    app.ok("split", id="ch6", on=False)
+    assert [p["lane"] for p in app.strip("ch6")["plugins"]] == [0, 0, 0]
+    app.ok("undo")
+    assert [p["lane"] for p in app.strip("ch6")["plugins"]] == [1, 2, 3]
+
+
+def test_big_knob_moves_a_plugin_setting_and_copies_with_the_chain(app):
+    r = app.ok("addPlugin", id="ch6", plugin=app.plugin("Test Kit"))
+    app.ok("lastMoved", id="ch6", clear=True)
+    assert "slot" not in app.ok("lastMoved", id="ch6")
+    app.ok("turn", id=r["slot"], index=1, to=0.4)
+    time.sleep(0.3)
+    m = app.ok("lastMoved", id="ch6")
+    assert m["param"] == "Level" and m["value"] == pytest.approx(0.4)
+    app.ok("setKnob", id="ch6", n=0, name="BOOM", targets=[{"slot": m["slot"], "index": 1, "param": "Level", "lo": 0, "hi": 1}, {"fx": 0, "param": "REVERB", "lo": -40, "hi": 0}])
+    app.set(ch6__knob__0=1)
+    assert app.wait(lambda: app.strip("ch6")["fx"][0] == 0)
+    loud = app.out("ch6")
+    app.set(ch6__knob__0=0.25)
+    assert app.out("ch6") == pytest.approx(loud - 12, abs=1) and app.strip("ch6")["fx"][0] == -30
+    app.ok("copyChain", id="ch6", to="ch4")
+    c = app.strip("ch4")
+    assert c["knobs"][0]["name"] == "BOOM" and c["knobs"][0]["targets"][0]["slot"] == c["plugins"][0]["id"] != r["slot"]
+    app.ok("undo")
+    assert app.strip("ch4")["knobs"][0]["name"] == "" and app.strip("ch4")["plugins"] == []
+
+
+def test_a_and_b_keep_two_lots_of_settings(app):
+    r = app.ok("addPlugin", id="ch6", plugin=app.plugin("Test Kit"))
+    a = app.out("ch6")
+    app.ok("ab", id="ch6")
+    app.ok("turn", id=r["slot"], index=1, to=1.0)
+    time.sleep(0.3)
+    assert app.strip("ch6")["ab"] == "B" and app.out("ch6") == pytest.approx(a + 6, abs=1)
+    app.ok("ab", id="ch6")
+    assert app.out("ch6") == pytest.approx(a, abs=1)
+    app.ok("ab", id="ch6")
+    assert app.out("ch6") == pytest.approx(a + 6, abs=1)
+
+
+def test_a_phone_only_reaches_its_own_mix(app):
+    s = app.state()
+    stew, chris = s["mixes"][0], s["mixes"][1]
+    assert s["phones"] == 0 and stew["key"] != chris["key"]
+    app.ok("phones", on=True)
+    port = app.state()["phones"]
+
+    def ask(path, key, body=None, **h):
+        q = urllib.request.Request(f"http://127.0.0.1:{port}{path}", None if body is None else json.dumps(body).encode(), {"X-Key": key, "X-Studio": "1", **h})
+        with urllib.request.urlopen(q, timeout=10) as r:
+            return r.read()
+
+    def refused(*a, **h):
+        with pytest.raises(urllib.error.HTTPError) as e:
+            ask(*a, **h)
+        return e.value.code in (403, 404)
+
+    me = json.loads(ask("/api/me", stew["key"]))
+    assert me["who"] == "STEW" and [x["id"] for x in me["sends"] if x["mine"]] == ["ch1"] and "key" not in me
+    assert json.loads(ask("/api/me", stew["key"], {"sends": [{"id": "ch6", "to": -5}, {"id": "main", "to": 6}, {"id": "ch1", "to": 99}], "level": -3, "main": 10}))["ok"]
+    c = app.strip("ch6")["sends"]
+    assert c[0] == -5 and c[1] == -100 and app.strip("ch1")["sends"][0] == 6 and app.strip("ch6")["fader"] == -100 and app.strip("main")["fader"] == -100
+    assert app.strip(stew["id"])["fader"] == -3
+    for bad in ("/api/state", "/api/meters", "/api/plugins", "/app.js"):
+        assert refused(bad, stew["key"])
+    assert refused("/api/me", "") and refused("/api/me", "wrongwrongwrong") and refused("/api/me", stew["key"], {"level": 0}, **{"X-Studio": "0"})
+    assert refused("/api/do", stew["key"], {"do": "sound", "on": True}) and not app.state()["sound"]
+    app.ok("newKey", id=stew["id"])
+    assert refused("/api/me", stew["key"]) and json.loads(ask("/api/me", chris["key"]))["who"] == "CHRIS"
+    app.ok("phones", on=False)
+    with pytest.raises(OSError):
+        ask("/api/me", chris["key"])
+
+
+def test_record_and_play_back_into_other_inputs(app):
+    app.set(ch6__fader=0, main__fader=0)
+    live = app.out("ch6")
+    app.ok("record", on=True, name="Tuesday")
+    time.sleep(4)
+    assert not app.do("play", id="x")["ok"] and not app.do("card", buffer=128)["ok"]
+    app.ok("record", on=False)
+    t = app.state()["tape"][0]
+    assert t["name"] == "Tuesday" and 3 < t["secs"] < 6 and t["mb"] > 3 and not t["lost"]
+    files = sorted(p.name for p in (app.data / "recordings" / t["id"]).glob("*.wav"))
+    assert files[0] == "01 STEW.wav" and "07 DRUMS.wav" in files and files[-1] == "08 MAIN MIX.wav"
+    app.ok("edit", id="ch6", **{"in": 20})              # nothing's plugged in there, so only the recording can be heard
+    assert app.wait(lambda: app.meters()["strips"]["ch6"][2] < -90)
+    app.ok("play", id=t["id"])
+    assert app.out("ch6") == pytest.approx(live, abs=1)
+    assert app.wait(lambda: not app.meters()["tape"]["playing"], 10)
+    app.ok("play", id=t["id"])
+    app.ok("seek", to=2)
+    assert app.meters()["tape"]["at"] >= 2
+    app.ok("stopPlay")
+    assert app.wait(lambda: app.meters()["strips"]["ch6"][2] < -60, 6)
+    for bad in ("..", "../data", "nope", ""):
+        assert not app.do("deleteTake", id=bad)["ok"]
+
+
+def test_recording_survives_a_power_cut(app):
+    app.ok("record", on=True)
+    time.sleep(8)
+    app.kill()
+    app.start()
+    t = app.state()["tape"][0]
+    assert t["secs"] >= 3
+    app.ok("play", id=t["id"])
+    assert app.out("ch6") > -40

@@ -104,6 +104,24 @@ int main()
     { Rig r; r.ch->fader.set (0); r.ch->pan.set (-1); r.ch->fxSend[0].set (0); r.fx->fader.set (0); r.play (200); CHECK (close (r.peak (0), 0.1f));     // no plugin, no return
       r.use ({}, { r.slot ([] (float x) { return x * 0.5f; }) }); r.play (200); CHECK (close (r.peak (0), 0.15f)); }
 
+    // splits
+    auto lane = [] (std::shared_ptr<Slot> s, int l) { s->lane = l; return s; };
+    auto split = [] (Rig& r, std::vector<std::shared_ptr<Slot>> chain, bool freq) { Graph g = r.e.graph(); g.inputs[0].chain = std::move (chain); g.inputs[0].split = { true, freq }; r.e.setGraph (std::move (g)); };
+    { Rig r; r.ch->fader.set (0); r.ch->pan.set (-1); split (r, {}, false); r.play (200); CHECK (close (r.peak (0), 0.1f));                              // nothing in it: nothing changes
+      auto a = lane (r.slot ([] (float x) { return x * 0.5f; }), 1), b = lane (r.slot ([] (float x) { return x * 2; }), 2);
+      split (r, { a, b }, false); r.play (200); CHECK (close (r.peak (0), 0.25f)); r.ch->lane[1].set (-100); r.play (200); CHECK (close (r.peak (0), 0.05f));
+      r.ch->lane[1].set (0); b->fault = Slot::crashed; r.play (200); CHECK (close (r.peak (0), 0.05f)); a->on.set (0); r.play (200); CHECK (close (r.peak (0), 0.1f));   // a side that dies goes quiet, both dead is the plain sound
+      a->on.set (1); r.ch->dry.set (1); r.play (200); CHECK (close (r.peak (0), 0.1f)); }
+    { Rig r; r.ch->fader.set (0); r.ch->pan.set (-1); split (r, {}, true); r.play (400); CHECK (close (r.peak (0), 0.1f, 0.001f)); r.ch->hz.set (1000); r.play (400); CHECK (close (r.peak (0), 0.1f, 0.001f));     // split by frequency adds back up flat
+      split (r, { lane (r.slot ([] (float) { return 0.0f; }), 1) }, true); r.ch->hz.set (4000); r.play (400); CHECK (r.peak (0) < 0.01f); r.ch->hz.set (200); r.play (400); CHECK (close (r.peak (0), 0.1f, 0.005f)); }
+    { Rig r; r.ch->fader.set (0); r.ch->pan.set (-1); auto line = std::make_shared<std::vector<float>> (); auto at = std::make_shared<size_t> (0); line->assign (24, 0.0f);      // half a cycle late: without lining up it would cancel
+      auto s = lane (r.slot ([=] (float x) { std::swap (x, (*line)[*at]); *at = (*at + 1) % 24; return x; }, false), 2); s->latency = 24;
+      split (r, { s }, false); r.play (200); CHECK (close (r.peak (0), 0.2f)); CHECK (chainDelay (r.e.graph().inputs[0]) == 24); }
+
+    // levels for the soundcheck
+    { Rig r; r.play (400); LevelFrame f; int count = 0; double secs = 0; while (r.e.nextFrame (f)) { ++count; secs += f.secs; } CHECK (count > 15 && count < 25); CHECK (std::abs (secs - 400 * 128 / 48000.0) < 0.06);
+      CHECK (f.count == 2 && f.num[0] == r.ch->num); CHECK (close (f.db[0], -23.01f, 0.1f)); CHECK (close (f.peak[0], -20, 0.1f)); }
+
     // a bad input, odd block sizes, missing outputs
     { Rig r; r.ch->fader.set (0); r.play (50); for (int c = 0; c < 8; ++c) for (int i = 0; i < 128; ++i) r.in.setSample (c, i, std::numeric_limits<float>::quiet_NaN());
       r.e.process (r.in.getArrayOfReadPointers(), 8, r.out.getArrayOfWritePointers(), 8, 128); CHECK (std::isfinite (r.peak (0))); r.play (200); CHECK (r.finite); CHECK (close (r.peak (0), 0.1f * root)); }

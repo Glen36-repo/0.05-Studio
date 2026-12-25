@@ -3,6 +3,8 @@
 #pragma once
 #include "Engine.h"
 #include "Plugins.h"
+#include "Soundcheck.h"
+#include "Tape.h"
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <array>
@@ -21,6 +23,11 @@ public:
     juce::var act (const juce::var& what);               // {do: "addPlugin", ...}, message thread. {ok, error, ...}
     bool soundIsOn() const { return engine.sound.get() > 0.5f; }
     void saveNow();
+
+    // a phone sees and changes one monitor mix, the one its key belongs to
+    juce::var phone (const juce::String& key);
+    juce::String phoneSet (const juce::String& key, const juce::var& body);
+    std::function<int (bool)> phones;                    // opens or closes the way in for phones, returns its port
 
     static juce::var fail (const juce::String& why);
 
@@ -56,6 +63,29 @@ private:
     void addUndo (const juce::String& label, std::function<void()>, const juce::String& key = {});
     void freshStart();
 
+    // the soundcheck, Learn, Analyse, monitors, big knobs (Auto.cpp)
+    struct MixInfo { Recipe recipe; juce::StringArray mine; juce::String key; bool built = false; };
+    MixInfo& mixInfo (const Strip&);
+    void takeFrames();
+    float targetOf (const juce::String& id);
+    void keepTargets();                                  // in the scene that's in use
+    Balance balance (double secs);
+    juce::var startSoundcheck (const juce::var&);
+    void endSoundcheck (const juce::String& why = {});
+    juce::var soundcheckVar();
+    juce::String buildMixes (const juce::StringArray& ids, bool undoable);
+    void applyKnobs();
+    juce::var knobsVar (const Strip&);
+    juce::var actAuto (const juce::var&);                // void if it isn't one of these
+    juce::var abFor (const Node&);
+
+    // a chain with its split and knobs, to save, copy or swap
+    struct Shape { std::vector<SlotPtr> chain; std::vector<int> lanes; Split split; };
+    Shape shapeOf (const juce::String& id);
+    void putShape (const juce::String& id, const Shape&);
+    juce::var pack (const Node&);
+    void unpack (const StripPtr&, const juce::var&, bool newIds, Node&, juce::StringArray* problems);
+
     // saving
     juce::var stripVar (const Node&, bool forFile);
     juce::var chainVar (const std::vector<SlotPtr>&);
@@ -83,6 +113,22 @@ private:
     std::deque<Undo> undos, gone;
     std::map<juce::String, std::unique_ptr<juce::DocumentWindow>> windows;
     juce::StringArray openIds;                           // which of them are open, for other threads
+    Tape tape;
+    std::unique_ptr<Soundcheck> check;
+    std::vector<int> checkNums;                          // which strip each of its parts is
+    std::map<int, std::vector<float>> history;           // each input's level, ten a second, the last few minutes
+    std::map<int, double> half;                          // between the two frames that make a tenth
+    std::map<int, std::deque<double>> recent;            // each input's last 0.4 s
+    int halves = 0, historyTicks = 0;
+    std::map<juce::String, MixInfo> mixes;
+    std::map<juce::String, juce::var> knobs, ab;         // by strip
+    std::map<juce::String, std::array<float, 8>> knobsAt;
+    std::atomic<bool> knobsWaiting { false }, turning { false };
+    juce::var targets, finds, offTarget;
+    std::vector<std::pair<juce::String, float>> guard;   // where the monitor sends were, in case turning them up starts feedback
+    double guardLeft = 0;
+    std::map<int, double> fullFor;
+    int phonePort = 0;
     std::atomic<int> rev { 1 };
     std::atomic<bool> dirty { false };
     std::atomic<double> cardIn { 0 }, cardOut { 0 };     // ms, what the sound card says

@@ -7,10 +7,10 @@ const db = (v) => v <= -99.5 ? 'Off' : (v > 0.04 ? '+' : v < -0.04 ? '\u2212' : 
 const ms = (v) => v.toFixed(1) + ' ms';
 const panText = (v, st) => Math.abs(v) < 0.01 ? (st ? 'St' : 'C') : (v < 0 ? 'L ' : 'R ') + Math.round(Math.abs(v) * 100);
 const PARTS = { v: 'Vocal', g: 'Guitar', b: 'Bass', d: 'Drums', o: 'Other' };
-const SCREENS = ['Mix', 'Rack', 'Monitors', 'Scenes', 'Setup'];
+const SCREENS = ['Mix', 'Rack', 'Monitors', 'Soundcheck', 'Scenes', 'Recordings', 'Setup'];
 
 let S = null, M = null, plugins = null;
-let view = 'Mix', layer = 'All', rack = null, mix = 0, sceneId = null, moves = null, locked = false, message = '', live = true;
+let view = 'Mix', layer = 'All', rack = null, mix = 0, sceneId = null, moves = null, locked = false, message = '', live = true, held = false, byStep = false, withMonitors = true, qr = null;
 
 //---------------------------------------------------------------- talking to the mixer
 const HEAD = { 'Content-Type': 'application/json', 'X-Studio': '1' };
@@ -52,6 +52,8 @@ const byId = (id) => all().find((s) => s.id === id);
 const cls = (s) => s.id === 'main' ? 'm' : S.mixes.includes(s) ? 'o' : s.part;
 const cardMs = () => S.card.name ? S.card.inMs + S.card.outMs : 0;
 const slowest = () => Math.max(0, ...S.inputs.map((s) => s.ms));
+const clock = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+const signed = (v) => (v > 0.04 ? '+' : v < -0.04 ? '\u2212' : '') + Math.abs(v).toFixed(1);
 const speed = (t) => t <= 10 ? 'ok' : 'amber';
 
 //---------------------------------------------------------------- faders
@@ -65,7 +67,9 @@ const fader = (at, v, name, meters) => `<div class="fader" tabindex="0" role="sl
 const meter = (id, n) => `<div class="meter"><i data-meter="${id}:${n}"></i></div>`;
 const reading = (at, v, name) => `<button class="db" data-type="${at}" data-db="${at}" aria-label="${esc(name)} level, type a number">${db(v)}</button>`;
 const slide = (at, v, name, col = 'f') => `<div class="slide ${col}" tabindex="0" role="slider" aria-label="${esc(name)}" aria-valuemin="-100" aria-valuemax="10" aria-valuenow="${v}" aria-valuetext="${db(v)} dB" data-fader="${at}" data-flat style="--pos:${toPos(v)}"><span>${esc(name)}</span><i></i><b data-db="${at}">${db(v)}</b></div>`;
-const range = (at, v, name, lo, hi, unit) => `<div class="slide o" tabindex="0" role="slider" aria-label="${esc(name)}" aria-valuemin="${lo}" aria-valuemax="${hi}" aria-valuenow="${v}" data-range="${at}" data-lo="${lo}" data-hi="${hi}" data-unit="${unit}" style="--pos:${(v - lo) / (hi - lo)}"><span>${esc(name)}</span><i></i><b>${(v > 0 ? '+' : v < 0 ? '\u2212' : '') + Math.abs(v).toFixed(1)}</b></div>`;
+const RANGE = { pos: (v, lo, hi, log) => log ? Math.log(v / lo) / Math.log(hi / lo) : (v - lo) / (hi - lo), at: (p, lo, hi, log) => log ? lo * (hi / lo) ** p : lo + p * (hi - lo) };
+const rangeText = (v, log) => log ? (v < 1000 ? Math.round(v) + ' Hz' : (v / 1000).toFixed(1) + ' k') : signed(v);
+const range = (at, v, name, lo, hi, log = '') => `<div class="slide o" tabindex="0" role="slider" aria-label="${esc(name)}" aria-valuemin="${lo}" aria-valuemax="${hi}" aria-valuenow="${v}" data-range="${at}" data-lo="${lo}" data-hi="${hi}" data-log="${log}" style="--pos:${RANGE.pos(v, lo, hi, log)}"><span>${esc(name)}</span><i></i><b>${rangeText(v, log)}</b></div>`;
 const pan = (s) => `<div class="pan" tabindex="0" role="slider" aria-label="${esc(s.name)} pan" aria-valuemin="-100" aria-valuemax="100" aria-valuenow="${Math.round(s.pan * 100)}" aria-valuetext="${panText(s.pan, s.stereo)}" data-pan="${s.id}"><span>Pan</span><i style="--at:${(s.pan + 1) * 50}%"></i><b>${panText(s.pan, s.stereo)}</b></div>`;
 
 const keep = (at, v) => {              // our own copy, so it shows straight away
@@ -73,12 +77,15 @@ const keep = (at, v) => {              // our own copy, so it shows straight awa
   if (id === 'group') { S.groups[what].level = v; return; }
   const s = byId(id);
   if (!s) return;
-  if (what === 'send') s.sends[n] = v; else if (what === 'fx') s.fx[n] = v; else s[what] = v;
+  if (what === 'send') s.sends[n] = v; else if (what === 'fx') s.fx[n] = v; else if (what === 'lane') s.split.levels[n] = v; else if (what === 'hz') s.split.hz = v; else if (what === 'knob') s.knobs[n].value = v; else s[what] = v;
 };
-const levelOf = (at) => { const [id, what, n] = at.split('/'); if (id === 'group') return S.groups[what].level; const s = byId(id); return what === 'send' ? s.sends[n] : what === 'fx' ? s.fx[n] : s[what]; };
+const levelOf = (at) => { const [id, what, n] = at.split('/'); if (id === 'group') return S.groups[what].level; const s = byId(id); return what === 'send' ? s.sends[n] : what === 'fx' ? s.fx[n] : what === 'lane' ? s.split.levels[n] : what === 'hz' ? s.split.hz : what === 'knob' ? s.knobs[n].value : s[what]; };
 const moveTo = (at, v) => {
   v = Math.max(OFF, Math.min(10, v));
-  keep(at, v); set(at, v);
+  set(at, v); showLevel(at, v);
+};
+const showLevel = (at, v) => {
+  keep(at, v);
   $$(`[data-fader="${at}"]`).forEach((el) => { el.style.setProperty('--pos', toPos(v)); el.setAttribute('aria-valuenow', v); el.setAttribute('aria-valuetext', db(v) + ' dB'); });
   $$(`[data-db="${at}"]`).forEach((el) => { el.textContent = db(v); });
 };
@@ -87,21 +94,29 @@ const panTo = (id, v) => {
   keep(id + '/pan', v); set(id + '/pan', v);
   $$(`[data-pan="${id}"]`).forEach((el) => { $('i', el).style.setProperty('--at', (v + 1) * 50 + '%'); $('b', el).textContent = panText(v, byId(id).stereo); el.setAttribute('aria-valuenow', Math.round(v * 100)); el.setAttribute('aria-valuetext', panText(v, byId(id).stereo)); });
 };
+const knobTo = (at, v) => {
+  v = Math.round(Math.max(0, Math.min(1, v)) * 200) / 200;
+  keep(at, v); set(at, v);
+  $$(`[data-knob="${at}"]`).forEach((el) => { $('svg', el).outerHTML = knobSvg(v); el.setAttribute('aria-valuenow', Math.round(v * 100)); });
+};
 const rangeTo = (el, v) => {
   const lo = +el.dataset.lo, hi = +el.dataset.hi;
-  v = Math.round(Math.max(lo, Math.min(hi, v)) * 2) / 2;
+  const log = el.dataset.log;
+  v = Math.max(lo, Math.min(hi, v)); v = log ? Math.round(v) : Math.round(v * 2) / 2;
   keep(el.dataset.range, v); set(el.dataset.range, v);
-  el.style.setProperty('--pos', (v - lo) / (hi - lo)); el.setAttribute('aria-valuenow', v); $('b', el).textContent = (v > 0 ? '+' : v < 0 ? '\u2212' : '') + Math.abs(v).toFixed(1);
+  el.style.setProperty('--pos', RANGE.pos(v, lo, hi, log)); el.setAttribute('aria-valuenow', v); $('b', el).textContent = rangeText(v, log);
 };
 
 // Touching a fader never makes it jump: it moves by how far the finger moves.
 let drag = null;
 document.addEventListener('pointerdown', (e) => {
-  const el = e.target.closest('[data-fader],[data-pan],[data-range]');
-  if (!el || e.button || e.target.closest('[data-type]')) return;
+  const el = e.target.closest('[data-fader],[data-pan],[data-range],[data-knob]');
+  held = true;
+  if (!el || e.button || e.target.closest('[data-type],.knob button')) return;
   el.setPointerCapture(e.pointerId);
   const box = (el.matches('.slide,.pan') ? $('i', el) : el).getBoundingClientRect(), d = el.dataset;
-  drag = { el, id: e.pointerId, x: e.clientX, y: e.clientY, box, flat: el.matches('.slide,.pan'), from: d.fader ? toPos(levelOf(d.fader)) : d.pan ? (byId(d.pan).pan + 1) / 2 : (levelOf(d.range) - d.lo) / (d.hi - d.lo), moved: false };
+  drag = { el, id: e.pointerId, x: e.clientX, y: e.clientY, box, flat: el.matches('.slide,.pan'), from: d.fader ? toPos(levelOf(d.fader)) : d.pan ? (byId(d.pan).pan + 1) / 2 : d.knob ? levelOf(d.knob) : RANGE.pos(levelOf(d.range), +d.lo, +d.hi, d.log), moved: false };
+  if (d.knob) drag.box = { height: 220 };
 });
 document.addEventListener('pointermove', (e) => {
   if (!drag || e.pointerId !== drag.id) return;
@@ -109,20 +124,21 @@ document.addEventListener('pointermove', (e) => {
   if (!drag.moved && Math.abs(by) * (drag.flat ? drag.box.width : drag.box.height) < 3) return;
   drag.moved = true;
   const p = Math.max(0, Math.min(1, drag.from + by * (e.shiftKey ? 0.2 : 1))), d = drag.el.dataset;
-  if (d.fader) moveTo(d.fader, toDb(p)); else if (d.pan) panTo(d.pan, p * 2 - 1); else rangeTo(drag.el, +d.lo + p * (d.hi - d.lo));
+  if (d.fader) moveTo(d.fader, toDb(p)); else if (d.pan) panTo(d.pan, p * 2 - 1); else if (d.knob) knobTo(d.knob, p); else rangeTo(drag.el, RANGE.at(p, +d.lo, +d.hi, d.log));
 });
-const drop = (e) => { if (drag && e.pointerId === drag.id) { drag = null; setTimeout(refresh, 80); } };
+const drop = (e) => { setTimeout(() => { held = false; }, 30);  if (drag && e.pointerId === drag.id) { drag = null; setTimeout(refresh, 80); } };
 document.addEventListener('pointerup', drop);
 document.addEventListener('pointercancel', drop);
 document.addEventListener('dblclick', (e) => { const p = e.target.closest('[data-pan]'); if (p) panTo(p.dataset.pan, 0); });
 document.addEventListener('keydown', (e) => {
   const el = document.activeElement, d = el?.dataset ?? {};
   const by = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1, PageUp: 6, PageDown: -6 }[e.key];
-  if (!by || locked || !(d.fader || d.pan || d.range)) return;
+  if (!by || locked || !(d.fader || d.pan || d.range || d.knob)) return;
   e.preventDefault();
   if (d.fader) { const v = levelOf(d.fader); moveTo(d.fader, v <= -60 ? (by > 0 ? -40 : OFF) : v + by * 0.5); }
   else if (d.pan) panTo(d.pan, byId(d.pan).pan + by * 0.05);
-  else rangeTo(el, levelOf(d.range) + by * 0.5);
+  else if (d.knob) knobTo(d.knob, levelOf(d.knob) + by * 0.02);
+  else rangeTo(el, d.log ? levelOf(d.range) * 2 ** (by / 12) : levelOf(d.range) + by * 0.5);
 });
 
 //---------------------------------------------------------------- Mix
@@ -153,54 +169,115 @@ const drawMix = () => {
 };
 
 //---------------------------------------------------------------- Rack
-const card = (p, i, n) => {
-  const extra = p.measuredMs != null && p.measuredMs - p.ms > 0.4;
-  return `<section class="card ${p.fault ? 'fault' : p.on ? '' : 'off'}" aria-label="${esc(p.name)}">
-  <div class="row"><span class="soft">${i + 1}</span><span class="soft grow">${esc(p.maker)}</span><button class="switch" role="switch" aria-checked="${p.on}" aria-label="${esc(p.name)} on" data-slot="${p.id}" data-on="${p.on ? 0 : 1}"></button></div>
+const extraDelay = (p) => p.measuredMs != null && p.measuredMs - p.ms > 0.4;
+const delayText = (p) => `<b class="${p.ms > 0.5 || extraDelay(p) ? 'amber' : 'soft'}">${p.ms < 0.05 && !extraDelay(p) ? 'No delay' : 'Adds ' + ms(p.ms)}</b>`;
+const toggle = (p) => `<button class="switch" role="switch" aria-checked="${p.on}" aria-label="${esc(p.name)} on" data-slot="${p.id}" data-on="${p.on ? 0 : 1}"></button>`;
+const openOr = (p) => p.fault ? `<button data-do="retryPlugin" data-id="${p.id}">Try again</button>` : `<button data-do="openPlugin" data-id="${p.id}">${p.open ? 'Bring to front' : 'Open'}</button>`;
+const mover = (p, back, on) => `<button class="small" data-do="movePlugin" data-id="${p.id}" data-by="-1" ${back ? '' : 'disabled'} aria-label="Move ${esc(p.name)} earlier">\u25C0</button><button class="small" data-do="movePlugin" data-id="${p.id}" data-by="1" ${on ? '' : 'disabled'} aria-label="Move ${esc(p.name)} later">\u25B6</button>`;
+const card = (p, i, back, on) => `<section class="card ${p.fault ? 'fault' : p.on ? '' : 'off'}" aria-label="${esc(p.name)}">
+  <div class="row"><span class="soft">${i + 1}</span><span class="soft grow">${esc(p.maker)}</span>${toggle(p)}</div>
   <div class="title">${esc(p.name)}</div>
-  ${p.fault ? `<div class="amber grow">${esc(p.fault)}. ${p.missing ? 'Its settings are kept.' : 'The channel is running without it.'}</div><button data-do="retryPlugin" data-id="${p.id}">Try again</button>`
-    : `<div class="grow"><b class="${p.ms > 0.5 || extra ? 'amber' : 'soft'}">${p.ms < 0.05 && !extra ? 'No delay' : 'Adds ' + ms(p.ms)}</b>${extra ? `<div class="amber">Measured ${ms(p.measuredMs)}. It doesn\u2019t say so.</div>` : ''}</div><button data-do="openPlugin" data-id="${p.id}">${p.open ? 'Bring to front' : 'Open'}</button>`}
-  <div class="row"><button class="small" data-do="movePlugin" data-id="${p.id}" data-to="${i - 1}" ${i ? '' : 'disabled'} aria-label="Move ${esc(p.name)} earlier">\u25C0</button><button class="small" data-do="movePlugin" data-id="${p.id}" data-to="${i + 1}" ${i < n - 1 ? '' : 'disabled'} aria-label="Move ${esc(p.name)} later">\u25B6</button><button class="small end" data-do="removePlugin" data-id="${p.id}">Remove</button></div>
+  ${p.fault ? `<div class="amber grow">${esc(p.fault)}. ${p.missing ? 'Its settings are kept.' : 'The channel is running without it.'}</div>`
+    : `<div class="grow">${delayText(p)}${extraDelay(p) ? `<div class="amber">Measured ${ms(p.measuredMs)}. It doesn\u2019t say so.</div>` : ''}</div>`}${openOr(p)}
+  <div class="row">${mover(p, back, on)}<button class="x end" data-do="removePlugin" data-id="${p.id}" aria-label="Remove ${esc(p.name)}">\u2715</button></div>
 </section>`;
-};
+const laneRow = (p) => `<div class="lanerow ${p.fault ? 'fault' : p.on ? '' : 'off'}">${toggle(p)}<div class="grow"><b>${esc(p.name)}</b><br><span class="soft">${p.fault ? esc(p.fault) : delayText(p)}</span></div>${openOr(p).replace('<button', '<button class="small"')}${mover(p, true, true)}<button class="x" data-do="removePlugin" data-id="${p.id}" aria-label="Remove ${esc(p.name)}">\u2715</button></div>`;
+const addTo = (lane, text = 'Add<br>plugin') => `<button class="add" data-do="add" data-lane="${lane}">${text}</button>`;
+const splitHtml = (s) => { const f = s.split.freq, side = (n) => s.plugins.filter((p) => p.lane === n), room = s.plugins.length < 8;
+  return `<section class="split" aria-label="Split"><div class="row"><b>Split in two</b><div class="seg"><button class="small" data-freq="0" aria-pressed="${!f}">Side by side</button><button class="small" data-freq="1" aria-pressed="${f}">By frequency</button></div><button class="small end" data-do="unsplit">Remove split</button></div>
+    ${[1, 2].map((n) => `<div class="side"><div class="row"><b style="color:var(--col)">${f ? ['', 'Lows', 'Highs'][n] : ['', 'A', 'B'][n]}</b><div class="grow">${slide(`${s.id}/lane/${n - 1}`, s.split.levels[n - 1], 'Level', cls(s))}</div></div>${side(n).map(laneRow).join('')}${room ? `<button class="small add" data-do="add" data-lane="${n}">Add plugin${side(n).length || f ? '' : '. Empty is the plain sound'}</button>` : ''}</div>`).join('')}
+    ${f ? range(s.id + '/hz', s.split.hz, 'Split at', 40, 8000, 'log') : ''}</section>`; };
+const knobSvg = (v) => { const a = (t) => (135 + 270 * t) * Math.PI / 180, pt = (t, r = 30) => `${(40 + r * Math.cos(a(t))).toFixed(1)} ${(40 + r * Math.sin(a(t))).toFixed(1)}`, big = v * 270 > 180 ? 1 : 0;
+  return `<svg width="92" height="84" viewBox="0 0 80 74" aria-hidden="true"><path d="M${pt(0)}A30 30 0 1 1 ${pt(1)}" stroke="#33333f" stroke-width="6" stroke-linecap="round" fill="none"/>${v > 0.004 ? `<path d="M${pt(0)}A30 30 0 ${big} 1 ${pt(v)}" stroke="var(--col)" stroke-width="6" stroke-linecap="round" fill="none"/>` : ''}<circle cx="40" cy="40" r="21" fill="#2a2a35"/><path d="M40 40L${pt(v, 17)}" stroke="#fff" stroke-width="3" stroke-linecap="round"/></svg>`; };
+const knobHtml = (s, k, i) => k.targets.length ? `<div class="knob" tabindex="0" role="slider" aria-label="${esc(k.name)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(k.value * 100)}" data-knob="${s.id}/knob/${i}">${knobSvg(k.value)}<b>${esc(k.name)}</b><span class="soft">${esc(k.targets[0].now ?? '')}${k.targets.length > 1 ? ` +${k.targets.length - 1}` : ''}</span><button class="small" data-editknob="${i}">Edit</button></div>`
+  : `<button class="knob empty" data-editknob="${i}">Set up<br>knob ${i + 1}</button>`;
 const drawRack = () => {
   const s = byId(rack) ?? S.inputs[0] ?? S.main;
   rack = s.id;
   const isIn = S.inputs.includes(s), isFx = S.fx.includes(s), isMix = S.mixes.includes(s), item = (x) => `<button class="${cls(x)}" data-rack="${x.id}" ${x === s ? 'aria-current="true"' : ''}>${esc(x.name)}</button>`;
-  const after = isIn ? S.main.ms : 0, total = cardMs() + s.ms + after;
+  const after = isIn ? S.main.ms : 0, total = cardMs() + s.ms + after, sp = s.split.on, n = s.plugins.length, room = n < 8;
+  const cards = (lane) => { const l = s.plugins.filter((p) => p.lane === lane); return l.map((p, i) => card(p, s.plugins.indexOf(p), i > 0 || lane === 3, i < l.length - 1 || (sp && lane === 0))).join(''); };
   return `<div class="list"><h3>Channels</h3>${S.inputs.map(item).join('')}<h3>FX and main</h3>${S.fx.map(item).join('')}${item(S.main)}<h3>Monitors</h3>${S.mixes.map(item).join('')}</div>
   <div class="grow col scroll ${cls(s)}">
     <div class="row" style="flex-wrap:wrap"><h2 style="font-size:24px;color:var(--col)">${esc(s.name)}</h2><span class="soft">${isIn ? 'Input ' + inName(s) : isFx ? 'FX return' : isMix ? 'Monitor mix' : 'Main mix'}</span>
-      <button class="end" data-do="loadChain" ${S.chains.length ? '' : 'disabled'}>Load chain</button><button data-do="saveChain" ${s.plugins.length ? '' : 'disabled'}>Save chain</button><button data-do="copyChain" ${s.plugins.length ? '' : 'disabled'}>Copy to</button><button data-flip="${s.id}/dry" aria-pressed="${s.dry}" class="${s.dry ? 'on' : ''}">All off</button></div>
-    <div class="chain"><div class="panel io"><b>IN</b><div class="bars">${meter(s.id, 0)}${s.stereo ? meter(s.id, 1) : ''}</div><b data-num="${s.id}:0"></b></div>
-      ${s.plugins.map((p, i) => card(p, i, s.plugins.length)).join('')}
-      ${s.plugins.length < 8 ? '<button class="add" data-do="add">Add<br>plugin</button>' : ''}
+      <button class="end" data-do="loadChain" ${S.chains.length ? '' : 'disabled'}>Load chain</button><button data-do="saveChain" ${n ? '' : 'disabled'}>Save chain</button><button data-do="copyChain" ${n ? '' : 'disabled'}>Copy to</button><button data-do="ab" ${n ? '' : 'disabled'} title="Two versions of this channel\u2019s plugin settings, to compare">Settings ${s.ab === 'B' ? 'B' : 'A'}</button><button data-flip="${s.id}/dry" aria-pressed="${s.dry}" class="${s.dry ? 'on' : ''}">All off</button></div>
+    <div class="chain ${sp ? 'tall' : ''}"><div class="panel io"><b>IN</b><div class="bars">${meter(s.id, 0)}${s.stereo ? meter(s.id, 1) : ''}</div><b data-num="${s.id}:0"></b></div>
+      ${cards(0)}${sp ? splitHtml(s) + cards(3) + (room ? addTo(3, 'Add<br>after') : '') : (room ? addTo(0) : '') + '<button class="add" data-do="split">Split<br>in two</button>'}
       <div class="panel io end"><b>OUT</b><div class="bars">${meter(s.id, 2)}${s.stereo ? meter(s.id, 3) : ''}</div><b data-num="${s.id}:2"></b></div></div>
+    <section class="panel" aria-label="Big knobs"><div class="row" style="margin-bottom:10px"><h3>Big knobs</h3><span class="soft">One knob can move several plugin settings at once.</span></div><div class="knobs">${s.knobs.map((k, i) => knobHtml(s, k, i)).join('')}</div></section>
     <div class="two">
-      <section class="panel col"><h3>${isIn ? 'Level' : isFx ? 'Return' : 'Output'}</h3>${isIn ? range(s.id + '/trim', s.trim, 'Trim', -20, 20, 'dB') : ''}${slide(s.id + '/fader', s.fader, isIn || isFx ? 'In main' : 'Level', cls(s))}${isMix || s === S.main ? range(s.id + '/ceiling', s.ceiling, 'Loudest', -30, -1, 'dB') + '<span class="soft">Nothing louder than this gets out. 0 is as loud as the output goes.</span>' : ''}${isIn || isFx ? pan(s) : ''}${isIn ? S.fx.map((f, i) => slide(`${s.id}/fx/${i}`, s.fx[i], f.name)).join('') : ''}</section>
+      <section class="panel col"><h3>${isIn ? 'Level' : isFx ? 'Return' : 'Output'}</h3>${isIn ? range(s.id + '/trim', s.trim, 'Trim', -20, 20) : ''}${slide(s.id + '/fader', s.fader, isIn || isFx ? 'In main' : 'Level', cls(s))}${isMix || s === S.main ? range(s.id + '/ceiling', s.ceiling, 'Loudest', -30, -1) + '<span class="soft">Nothing louder than this gets out. 0 is as loud as the output goes.</span>' : ''}${isIn || isFx ? pan(s) : ''}${isIn ? S.fx.map((f, i) => slide(`${s.id}/fx/${i}`, s.fx[i], f.name)).join('') : ''}</section>
       <section class="panel col"><div class="row"><h3>${isFx ? 'Delay here' : 'Delay to the ' + (isMix ? 'monitor' : 'PA speakers')}</h3><b class="end ${speed(total)}">${ms(total)}</b></div><div class="bar" aria-hidden="true"><i style="width:${cardMs() / 0.2}%"></i><i style="width:${(s.ms + after) / 0.2}%"></i></div>
         <div class="row soft"><span>Sound card ${ms(cardMs())}</span><span class="end">These plugins ${ms(s.ms)}${after ? ', main ' + ms(after) : ''}</span></div>
-        <span class="soft">${isMix ? 'Add the singer\u2019s own channel delay to this. ' : ''}Under 10 ms feels instant. Over 15 ms singers notice.</span>
-        ${s.plugins.length && !isFx ? '<button data-do="measure">Check the real delay</button>' : ''}</section>
+        <span class="soft">${isMix ? 'Add the singer\u2019s own channel delay to this. ' : ''}${sp ? 'In a split the slower side counts. ' : ''}Under 10 ms feels instant. Over 15 ms singers notice.</span>
+        ${n && !isFx ? '<button data-do="measure">Check the real delay</button>' : ''}</section>
       <section class="panel col"><h3>${isFx ? 'Setting up an FX return' : 'If a plugin goes wrong'}</h3><span class="soft">${isFx ? 'Set its plugins to fully wet, no dry. With no plugin on, this stays silent. Feed it with ' + esc(s.name) + ' on each channel\u2019s rack.' : 'It\u2019s switched off straight away and the channel carries on without it. A plugin that takes the whole program down can still stop the sound.'}</span></section>
     </div></div>`;
 };
 const inName = (s) => s.in < 0 ? 'not set' : s.stereo ? `${s.in + 1} and ${s.in + 2}` : s.in + 1;
 
 //---------------------------------------------------------------- Monitors
+const RECIPE = { me: 'Me, over the band', mine: 'My instrument', singers: 'Other singers', guitars: 'Guitars', low: 'Drums and bass' };
+const stepper = (name, v, attr) => `<div class="stepper"><span>${esc(name)}</span><button ${attr} data-by="-1" aria-label="Less ${esc(name)}">\u2212</button><b>${signed(v)}</b><button ${attr} data-by="1" aria-label="More ${esc(name)}">+</button></div>`;
 const drawMonitors = () => {
   mix = Math.min(mix, S.mixes.length - 1);
   if (mix < 0) return '<div class="panel">No monitor mixes yet. Add one in Setup.</div>';
   const m = S.mixes[mix];
-  return `<div class="tabs">${S.mixes.map((x, i) => `<button data-mix="${i}" aria-pressed="${i === mix}"><b>${esc(x.name)}</b><small>${x.out < 0 ? 'No output' : 'Output ' + (x.out + 1)}${x.mute ? ', muted' : ''}</small></button>`).join('')}</div>
-  <div class="row grow" style="align-items:stretch;gap:12px;min-height:0"><section class="panel grow col"><div class="row"><h2>What ${esc(m.name)} hears</h2><span class="soft">These only change this mix. Mutes are shared with the PA.</span></div>
-    <div class="strips">${sources().map((s) => `<div class="strip ${cls(s)}"><button class="name" data-rack="${s.id}">${esc(s.name)}</button>${fader(`${s.id}/send/${mix}`, s.sends[mix], `${s.name} in ${m.name}'s mix`, meter(s.id, 2))}${reading(`${s.id}/send/${mix}`, s.sends[mix], s.name)}<div class="chip" data-chip="${s.id}">&nbsp;</div></div>`).join('')}</div></section>
-  <aside class="col" style="width:330px;flex:none"><section class="panel grow col o"><div class="row"><h2>Speaker</h2><span class="end soft" data-lim="${m.id}"></span></div>
-      <div class="row grow" style="align-items:stretch;min-height:0"><div class="col grow" style="gap:0">${fader(m.id + '/fader', m.fader, m.name + ' speaker', meter(m.id, 2))}${reading(m.id + '/fader', m.fader, m.name + ' speaker')}</div></div>
-      ${range(m.id + '/ceiling', m.ceiling, 'Loudest', -30, -1, 'dB')}
-      <div class="row soft"><span>Delay</span><b class="end ${speed(cardMs() + m.ms)}">${ms(cardMs() + m.ms)} plus the channel</b></div></section>
-    <button data-flip="${m.id}/mute" aria-pressed="${m.mute}" class="${m.mute ? 'on' : ''}">${m.mute ? 'Muted. Turn back on' : 'Mute this speaker'}</button>
-    <div class="row"><button class="grow" data-rack="${m.id}">Plugins (${m.plugins.length})</button><button class="grow" data-do="copyMix">Copy to</button></div></aside></div>`;
+  return `<div class="tabs">${S.mixes.map((x, i) => `<button data-mix="${i}" aria-pressed="${i === mix}"><b>${esc(x.name)}</b><small>${x.out < 0 ? 'No output' : 'Output ' + (x.out + 1)}${x.mute ? ', muted' : ''}</small></button>`).join('')}<button data-do="phones" style="flex:none;width:130px;text-align:center" class="${S.phones ? 'on' : ''}">Phones<small>${S.phones ? 'On' : 'Off'}</small></button></div>
+  <div class="row grow" style="align-items:stretch;gap:12px;min-height:0"><section class="panel grow col"><div class="row"><h2>What ${esc(m.name)} hears</h2><span class="soft">These only change this mix. Mutes are shared with the PA. Tap MINE on what\u2019s ${esc(m.name)}\u2019s own.</span></div>
+    <div class="strips">${sources().map((s) => `<div class="strip ${cls(s)}"><button class="name" data-rack="${s.id}">${esc(s.name)}</button>${fader(`${s.id}/send/${mix}`, s.sends[mix], `${s.name} in ${m.name}'s mix`, meter(s.id, 2))}${reading(`${s.id}/send/${mix}`, s.sends[mix], s.name)}${s.part === 'f' ? '<div class="chip" style="min-height:40px">&nbsp;</div>' : `<button class="minebtn" data-mine="${s.id}" aria-pressed="${m.mine.includes(s.id)}">MINE</button>`}</div>`).join('')}</div></section>
+  <aside class="col scroll" style="width:330px;flex:none"><section class="panel grow col" style="gap:8px"><h2>Auto recipe</h2><span class="soft">How loud each is against the others. AUTO builds this at soundcheck, then leaves it alone.</span>
+      ${Object.entries(RECIPE).map(([k, t]) => stepper(t, m.recipe[k], `data-recipe="${k}"`)).join('')}
+      <div class="row" style="margin-top:auto"><button class="go grow" data-do="buildMix">Build this mix</button><button data-do="buildAll">Build all</button></div></section>
+    <section class="panel col o" style="gap:4px"><div class="row"><h2>Speaker</h2><span class="end soft" data-lim="${m.id}"></span></div>${slide(m.id + '/fader', m.fader, 'Level', 'o')}${range(m.id + '/ceiling', m.ceiling, 'Loudest', -30, -1)}
+      <div class="row soft"><span>Delay</span><b class="end ${speed(cardMs() + m.ms)}">${ms(cardMs() + m.ms)} plus the channel</b></div>
+      <div class="row" style="margin-top:8px"><button class="grow ${m.mute ? 'on' : ''}" data-flip="${m.id}/mute" aria-pressed="${m.mute}">${m.mute ? 'Muted' : 'Mute'}</button><button class="grow" data-rack="${m.id}">Plugins (${m.plugins.length})</button><button class="grow" data-do="copyMix">Copy to</button></div></section></aside></div>`;
+};
+
+//---------------------------------------------------------------- Soundcheck
+const kindCls = (k) => 'vgbdo'.includes(k) ? k : k === 'x' ? 'wrong' : k === 'k' ? 'k' : 'm';
+const STEP = { band: 'Band together', mon: 'Monitor mixes', lock: 'Lock' };
+const checkOn = () => M?.check && M.check.state === 'running';
+const checkSteps = (c) => c.byStep ? `<ol class="steps">${c.steps.map((x, i) => `<li class="${x.state}"><button data-goto="${i}" ${c.state === 'running' ? '' : 'disabled'}><span>${i + 1}</span>${esc(x.id ? byId(x.id)?.name : STEP[x.what])}<small>${x.state === 'done' ? 'Done' : ''}</small></button></li>`).join('')}</ol>` : '<p class="soft" style="line-height:1.6">Play anything, all together or in bits. It listens until it has heard 20 seconds of everyone, then sets the faders.</p>';
+const checkPrompt = (c) => `<span class="over">${esc(c.prompt.over)}</span><h2>${esc(c.prompt.big)}</h2><span class="under">${esc(c.prompt.under)}</span>`;
+const checkCards = (c) => c.cards.map((x) => { const s = byId(x.id); return s ? `<button class="cc ${cls(s)} ${x.state.replace(/ /g, '')}" data-card="${x.id}"><b>${esc(s.name)}</b><span class="lev2"><i style="width:${x.heard * 100}%"></i></span><span class="row"><small>${esc(x.note)}</small><b class="end">${db(x.fader)}</b></span></button>` : ''; }).join('');
+const drawCheck = () => {
+  const c = M?.check;
+  if (S.check && c) {
+    const on = c.state === 'running';
+    return `<aside class="panel col" style="width:248px;flex:none"><div class="seg wide"><button data-mode="0" aria-pressed="${!c.byStep}" ${on ? '' : 'disabled'}>On the fly</button><button data-mode="1" aria-pressed="${c.byStep}" ${on ? '' : 'disabled'}>Step by step</button></div><div id="csteps" class="scroll grow">${checkSteps(c)}</div><span class="soft">Faders move 6 dB at most. Pans and plugins stay put.</span></aside>
+    <div class="grow col"><section id="cprompt" class="prompt ${kindCls(c.prompt.kind)}" aria-live="polite">${checkPrompt(c)}</section><div id="ccards" class="ccards">${checkCards(c)}</div>
+    <div class="row">${on ? `${c.byStep ? '<button data-press="redo">Do this step again</button><button data-press="skip">Skip</button>' : ''}<button data-press="lock">Lock what\u2019s set</button><button class="end" data-do="stopCheck">Stop the soundcheck</button>` : '<button class="go" data-do="closeCheck">Done</button><button data-do="startCheck">Go again</button>'}</div></div>`;
+  }
+  const down = S.inputs.filter((s) => s.fader <= -60 && !s.mute && s.in >= 0).length, f = S.finds;
+  return `<section class="panel col" style="width:360px;flex:none"><h2>AUTO soundcheck</h2><span class="soft">Listens to each part after its plugins and sets the faders to their targets. Then it locks, and nothing moves by itself.</span>
+    <div class="seg wide"><button data-pickmode="0" aria-pressed="${!byStep}">On the fly</button><button data-pickmode="1" aria-pressed="${byStep}">Step by step</button></div>
+    <span class="soft">${byStep ? 'Calls people up one at a time: instruments, the band together, then each singer.' : 'The band mucks around for about 5 minutes, in any order.'}</span>
+    <div class="row"><span class="grow">Build the monitor mixes too</span><button class="switch" role="switch" aria-checked="${withMonitors}" aria-label="Build the monitor mixes too" data-do="withMonitors"></button></div>
+    ${down ? `<div class="amber">${down} fader${down > 1 ? 's are' : ' is'} all the way down, so there\u2019s nothing to start from.</div><button data-do="bringUp">Bring ${down > 1 ? 'them' : 'it'} up to \u221212</button>` : ''}
+    <button class="go" style="min-height:64px;font-size:20px;margin-top:auto" data-do="startCheck">START</button></section>
+  <section class="panel grow col"><div class="row"><div class="grow"><h2>Targets${S.sceneNow ? ' for ' + esc(S.scenes.find((x) => x.id === S.sceneNow)?.name) : ''}</h2><span class="soft">dB against the whole band without vocals. Learn sets them from a mix you like.</span></div><button data-do="learn">Learn this mix</button></div>
+    <div class="scroll grow">${S.inputs.map((s) => `<div class="target ${cls(s)}"><b>${esc(s.name)}</b><span class="soft grow" data-off="${s.id}"></span>${stepper('', s.target, `data-target="${s.id}"`)}</div>`).join('')}</div></section>
+  <section class="panel grow col"><div class="row"><div class="grow"><h2>Analyse</h2><span class="soft">What the levels say that ears might miss.</span></div><button data-do="analyse">Analyse</button></div>
+    <div class="scroll grow">${!f ? '<span class="soft">Uses the last 5 minutes of playing.</span>' : f.list.length ? f.list.map((x) => `<div class="find"><b>${esc(x.title)}</b><span class="soft">${esc(x.fix)}</span>${x.moves.length ? `<div class="row"><button class="small" data-fix="${esc(x.id)}">Fix</button><button class="small" data-keep="${esc(x.id)}">Keep</button></div>` : ''}</div>`).join('') : `<b class="ok">Nothing to fix.</b> <span class="soft">Heard ${f.seconds} seconds of playing.</span>`}</div></section>`;
+};
+const swap = (sel, html) => { const el = $(sel); if (el && el.dataset.was !== html) { el.dataset.was = html; el.innerHTML = html; } };
+const paintCheck = () => {
+  const c = M.check;
+  if (!c) return;
+  if (c.state === 'running') c.cards.forEach((x) => { const s = byId(x.id); if (s && Math.abs(s.fader - x.fader) > 0.02 && !waiting.has(x.id + '/fader') && !(drag && drag.el.dataset.fader === x.id + '/fader')) showLevel(x.id + '/fader', x.fader); });
+  if (view !== 'Soundcheck' || held) return;
+  swap('#csteps', checkSteps(c)); swap('#cprompt', checkPrompt(c)); swap('#ccards', checkCards(c));
+  const p = $('#cprompt'); if (p) p.className = 'prompt ' + kindCls(c.prompt.kind);
+};
+
+//---------------------------------------------------------------- Recordings
+const drawTape = () => {
+  const t = M?.tape ?? {}, list = S.tape;
+  return `<section class="panel col" style="width:380px;flex:none"><h2>Record</h2><span class="soft">Every input to its own file before any plugins, plus the main mix. Play it back later and work on the mix without the band.</span>
+    <div class="big" id="tclock">${clock(t.recording || t.playing ? t.at : 0)}</div><button class="${t.recording ? 'rec on' : 'rec'}" data-do="record">${t.recording ? 'STOP RECORDING' : 'RECORD'}</button><span class="soft">${S.inputs.filter((s) => s.in >= 0).length} inputs, 24 bit. About ${Math.round(S.inputs.reduce((n, s) => n + (s.in < 0 ? 0 : s.stereo ? 2 : 1), 2) * (S.card.rate || 48000) * 3 * 3600 / 1e9 * 10) / 10} GB an hour, kept in Music, 0.05 Studio Mix Live.</span>${S.pretend ? '' : '<button data-do="showTakes">Show the files</button>'}</section>
+  <section class="panel grow col"><h2>Recordings</h2>${t.playing ? `<div class="playing"><div class="row"><b>Playing. The band\u2019s mics are off while this plays.</b><button class="end" data-do="stopPlay">Stop</button></div><input type="range" id="tseek" min="0" max="${Math.floor(t.length)}" value="${Math.floor(t.at)}" aria-label="Place in the recording"></div>` : ''}
+    <div class="scroll grow">${list.length ? list.map((x) => `<div class="take"><div class="grow"><b>${esc(x.name)}</b><br><span class="soft">${esc(x.when)}, ${clock(x.secs)}, ${x.mb < 1000 ? Math.round(x.mb) + ' MB' : (x.mb / 1000).toFixed(1) + ' GB'}${x.lost ? ', has gaps' : ''}</span></div><button data-do="play" data-id="${esc(x.id)}" ${t.recording || t.playing === x.id ? 'disabled' : ''}>${t.playing === x.id ? 'Playing' : 'Play'}</button><button class="x" data-do="deleteTake" data-id="${esc(x.id)}" aria-label="Delete ${esc(x.name)}">\u2715</button></div>`).join('') : '<span class="soft">None yet.</span>'}</div></section>`;
 };
 
 //---------------------------------------------------------------- Scenes
@@ -244,7 +321,7 @@ const drawSetup = () => {
 };
 
 //---------------------------------------------------------------- drawing
-const busy = () => drag || (document.activeElement?.closest?.('main') && document.activeElement.matches('input,select'));
+const busy = () => drag || held || (document.activeElement?.closest?.('main') && document.activeElement.matches('input,select'));
 const draw = () => {
   if (!S) return;
   $('#nav').innerHTML = SCREENS.map((n) => `<button data-view="${n}" ${n === view ? 'aria-current="page"' : ''}>${n}</button>`).join('');
@@ -252,14 +329,14 @@ const draw = () => {
   if (busy()) return;
   const main = $('#main'), spots = $$('.scroll,.strips,.list,.moves', main).map((e) => [e.scrollTop, e.scrollLeft]), was = main.dataset.view, f = document.activeElement?.dataset, key = f && Object.entries(f).map(([k, v]) => `[data-${k}="${CSS.escape(v)}"]`).join('');
   main.className = ['Mix', 'Monitors'].includes(view) ? 'stack' : '';
-  main.innerHTML = { Mix: drawMix, Rack: drawRack, Monitors: drawMonitors, Scenes: drawScenes, Setup: drawSetup }[view]();
+  main.innerHTML = { Mix: drawMix, Rack: drawRack, Monitors: drawMonitors, Soundcheck: drawCheck, Scenes: drawScenes, Recordings: drawTape, Setup: drawSetup }[view]();
   main.dataset.view = view;
   if (was === view) { $$('.scroll,.strips,.list,.moves', main).forEach((e, i) => { if (spots[i]) [e.scrollTop, e.scrollLeft] = spots[i]; }); if (key) $(key, main)?.focus({ preventScroll: true }); }
   paint();
 };
 const head = () => {
   const c = S.card, on = c.name && !c.stopped, total = cardMs() + slowest() + S.main.ms;
-  $('#status').innerHTML = `<span><span class="dot ${on ? '' : 'bad'}"></span>${esc(on ? c.name : c.problem || 'Sound card stopped')}</span>${on ? `<span title="Sound card, slowest channel and main plugins together">Delay <b class="${speed(total) === 'ok' ? '' : 'amber'}">${ms(total)}</b></span><span>Load <b id="load"></b></span>` : ''}<button data-do="lock" aria-pressed="${locked}" class="${locked ? 'on' : ''}">${locked ? 'Unlock' : 'Lock'}</button>`;
+  $('#status').innerHTML = `<span id="tapeflag"></span><span><span class="dot ${on ? '' : 'bad'}"></span>${esc(on ? c.name : c.problem || 'Sound card stopped')}</span>${on ? `<span title="Sound card, slowest channel and main plugins together">Delay <b class="${speed(total) === 'ok' ? '' : 'amber'}">${ms(total)}</b></span><span>Load <b id="load"></b></span>` : ''}<button data-do="lock" aria-pressed="${locked}" class="${locked ? 'on' : ''}">${locked ? 'Unlock' : 'Lock'}</button>`;
   const broken = all().flatMap((s) => s.plugins.filter((p) => p.fault).map((p) => `${p.name} on ${s.name} is off: ${p.fault.toLowerCase()}`));
   const t = !live ? 'The mixer has stopped answering. Is the program still open?' : S.note || (broken.length ? broken.join('. ') + '.' : '');
   $('#alert').hidden = !t;
@@ -267,11 +344,17 @@ const head = () => {
 };
 const foot = () => {
   if (!S) return;
-  $('#foot').innerHTML = `<button id="sound" data-do="sound" class="${S.sound ? '' : 'go'}" aria-pressed="${S.sound}">${S.sound ? 'SOUND IS ON' : 'TURN SOUND ON'}</button><button id="undo" data-do="undo" ${S.undo ? '' : 'disabled'}>Undo</button><span aria-live="polite">${esc(message || (S.sound ? '' : 'The band can\u2019t hear anything until you turn the sound on.'))}</span><button class="stop" data-do="stop">STOP</button>`;
+  $('#foot').innerHTML = `<button id="sound" data-do="sound" class="${S.sound ? '' : 'go'}" aria-pressed="${S.sound}">${S.sound ? 'SOUND IS ON' : 'TURN SOUND ON'}</button><button id="autobtn" data-view="Soundcheck">AUTO</button><button id="undo" data-do="undo" ${S.undo ? '' : 'disabled'}>Undo</button><span aria-live="polite">${esc(message || (S.sound ? '' : 'The band can\u2019t hear anything until you turn the sound on.'))}</span><button class="stop" data-do="stop">STOP</button>`;
   document.body.classList.toggle('locked', locked);
 };
 const paint = () => {
   if (!M) return;
+  paintCheck();
+  const t = M.tape, flag = $('#tapeflag'), say2 = t.recording ? `<b class="recflag">REC ${clock(t.at)}</b>` : t.playing ? `<b class="amber">PLAYING ${clock(t.at)}</b>` : checkOn() ? '<b class="ok">SOUNDCHECK</b>' : '';
+  if (flag && flag.innerHTML !== say2) flag.innerHTML = say2;
+  const tc = $('#tclock'); if (tc) tc.textContent = clock(t.recording || t.playing ? t.at : 0);
+  const sk = $('#tseek'); if (sk && !held && document.activeElement !== sk) sk.value = t.at;
+  $$('[data-off]').forEach((el) => { const v = M.off?.[el.dataset.off]; el.textContent = v == null ? '' : Math.abs(v) < 1.5 ? 'on target' : `${Math.abs(v).toFixed(1)} dB ${v < 0 ? 'low' : 'high'}`; });
   $$('[data-meter]').forEach((el) => { const [id, n] = el.dataset.meter.split(':'); el.style.transform = `scaleY(${1 - Math.max(0, Math.min(1, ((M.strips[id]?.[n] ?? -100) + 60) / 60))})`; });
   $$('[data-num]').forEach((el) => { const [id, n] = el.dataset.num.split(':'), v = M.strips[id]?.[n] ?? -100; el.textContent = v < -70 ? '\u2013' : db(v); });
   $$('[data-lev]').forEach((el) => { el.style.clipPath = `inset(0 ${100 - 100 * Math.max(0, Math.min(1, ((M.ins[el.dataset.lev] ?? -100) + 60) / 60))}% 0 0)`; });
@@ -280,7 +363,7 @@ const paint = () => {
     const s = byId(el.dataset.chip), m = M.strips[s?.id];
     if (!s || !m) return;
     const v = Math.max(m[2], m[3]), bad = s.plugins.find((p) => p.fault), hot = Math.max(m[0], m[1]) > -0.5;
-    const [t, c] = s.mute ? ['MUTED', 'bad'] : hot ? ['TOO HOT', 'bad'] : bad ? ['PLUGIN OFF', 'warn'] : s.part === 'f' && !s.plugins.some((p) => p.on) ? ['NO PLUGIN', ''] : v < -70 ? ['QUIET', ''] : [Math.round(v) + ' dB', ''];
+    const [t, c] = s.mute ? ['MUTED', 'bad'] : hot ? ['TOO HOT', 'bad'] : bad ? ['PLUGIN OFF', 'warn'] : s.part === 'f' && !s.plugins.some((p) => p.on) ? ['NO PLUGIN', ''] : v < -70 ? ['QUIET', ''] : M.off?.[s.id] != null ? (Math.abs(M.off[s.id]) < 1.5 ? ['ON TARGET', 'good'] : [`${M.off[s.id] < 0 ? 'LOW' : 'HIGH'} ${Math.abs(M.off[s.id]).toFixed(1)}`, 'warn']) : [Math.round(v) + ' dB', ''];
     el.textContent = t.replace('-', '\u2212'); el.className = 'chip ' + c;
   });
   const load = $('#load'), late = $('#late');
@@ -302,7 +385,8 @@ const askName = async (title, was = '', t = 'Save') => (await ask(`<h2>${esc(tit
 const choose = async (title, list, t) => list.length ? (await ask(`<h2>${esc(title)}</h2><select name="to" aria-label="${esc(title)}">${list.map(([v, n]) => option(v, n)).join('')}</select>${buttons(t)}`))?.to : null;
 const sure = (title, text, t) => ask(`<h2>${esc(title)}</h2><p>${esc(text)}</p>${buttons(t)}`);
 
-const addPlugin = async () => {
+const addPlugin = async (from) => {
+  const lane = +(from?.dataset.lane ?? 0);
   plugins = await (await fetch('/api/plugins')).json();
   if (!plugins.list.length) { if (await sure('No plugins found yet', 'Look through this PC for VST3 plugins now?', 'Find plugins')) { act('scan'); show('Setup'); } return; }
   dialog.onclose = null;
@@ -320,7 +404,7 @@ const addPlugin = async () => {
     const b = e.target.closest('[data-plugin]');
     if (!b) return;
     $('.found', dialog).innerHTML = `<p>Opening ${esc(b.firstChild.textContent)}\u2026</p>`;
-    const r = await act('addPlugin', { id: rack, plugin: b.dataset.plugin });
+    const r = await act('addPlugin', { id: rack, plugin: b.dataset.plugin, lane });
     dialog.close();
     if (!r.ok) return;
     if (r.askMs != null) {
@@ -329,6 +413,51 @@ const addPlugin = async () => {
     }
     if (r.slot) act('openPlugin', { id: r.slot });
   };
+};
+// Move a setting in the plugin's own window and it shows up here, ready to go on the knob.
+const editKnob = async (n) => {
+  const id = rack, s = byId(id), k = structuredClone(s.knobs[n]);
+  let last = null, open = true;
+  await post('/api/do', { do: 'lastMoved', id, clear: true });
+  const save = () => post('/api/do', { do: 'setKnob', id, n, name: k.name || $('input', dialog).value || 'KNOB ' + (n + 1), targets: k.targets.map(({ slot, index, fx, param, lo, hi }) => ({ slot, index, ...(fx != null && { fx }), param, lo, hi })) }).then((r) => { if (r.ok) return refresh().then(() => { k.targets = structuredClone(byId(id).knobs[n].targets); body(); }); say(r.error); });
+  const body = () => { $('#ktargets').innerHTML = k.targets.map((t, i) => `<div class="ktarget"><div class="row"><b class="grow">${esc(t.plugin ? `${t.plugin}: ${t.param}` : `${t.param} send`)}</b><button class="x" data-kdel="${i}" aria-label="Take ${esc(t.param)} off the knob">\u2715</button></div><label>Knob down <input type="range" min="${t.fx != null ? -60 : 0}" max="${t.fx != null ? 10 : 1}" step="${t.fx != null ? 1 : 0.005}" value="${t.lo}" data-klo="${i}"><b>${esc(t.fx != null ? db(t.lo) : t.loText)}</b></label><label>Knob up <input type="range" min="${t.fx != null ? -60 : 0}" max="${t.fx != null ? 10 : 1}" step="${t.fx != null ? 1 : 0.005}" value="${t.hi}" data-khi="${i}"><b>${esc(t.fx != null ? db(t.hi) : t.hiText)}</b></label></div>`).join('') || '<p class="soft">Nothing on it yet.</p>'; };
+  dialog.innerHTML = `<div class="row"><h2 class="grow">Big knob ${n + 1} on ${esc(s.name)}</h2><button data-close class="go">Done</button></div><input type="text" maxlength="12" placeholder="Name, like Boom or Air" value="${esc(k.name)}" aria-label="Knob name"><div class="panel col" style="gap:8px"><span class="soft">Open a plugin and move the setting you want on this knob.</span><div class="row" style="flex-wrap:wrap">${s.plugins.filter((p) => !p.fault).map((p) => `<button class="small" data-kopen="${p.id}">Open ${esc(p.name)}</button>`).join('')}${S.inputs.includes(s) ? S.fx.map((f, i) => `<button class="small" data-kfx="${i}">Add ${esc(f.name)} send</button>`).join('') : ''}</div><div class="row"><span class="grow" id="klast">Waiting for you to move something\u2026</span><button id="kadd" disabled>Add it</button></div></div><div id="ktargets" class="scroll"></div>`;
+  body();
+  dialog.onclose = () => { open = false; };
+  dialog.onclick = (e) => {
+    const b = e.target.closest('button'), d = b?.dataset;
+    if (!b) return;
+    if (d.kopen) post('/api/do', { do: 'openPlugin', id: d.kopen });
+    if (d.kfx) { k.targets.push({ fx: +d.kfx, param: S.fx[d.kfx].name, lo: -40, hi: 0 }); save(); }
+    if (d.kdel) { k.targets.splice(+d.kdel, 1); save(); }
+    if (b.id === 'kadd' && last) { k.targets.push({ slot: last.slot, index: last.index, param: last.param, lo: Math.max(0, last.value - 0.15), hi: Math.min(1, last.value + 0.15) }); save(); }
+  };
+  dialog.onchange = (e) => { const d = e.target.dataset; if (d.klo) k.targets[d.klo].lo = +e.target.value; else if (d.khi) k.targets[d.khi].hi = +e.target.value; else k.name = e.target.value.toUpperCase(); save(); };
+  dialog.showModal();
+  while (open) {
+    const r = await post('/api/do', { do: 'lastMoved', id });
+    if (!open) break;
+    if (r.slot) { last = r; $('#klast').innerHTML = `<b>${esc(r.plugin)}: ${esc(r.param)}</b> ${esc(r.text)}`; $('#kadd').disabled = false; }
+    await new Promise((f) => setTimeout(f, 300));
+  }
+  dialog.onclick = dialog.onchange = null;
+};
+const phonesDialog = async () => {
+  if (!S.phones) { const r = await act('phones', { on: true }); if (!r.ok) return; }
+  let who = S.mixes[mix], address = S.addresses[0];
+  const body = () => {
+    who = S.mixes.find((m) => m.id === who.id) ?? S.mixes[0];
+    const url = `http://${address}:${S.phones}/#${who.key}`, q = qrcode(0, 'M');
+    q.addData(url); q.make();
+    dialog.innerHTML = `<div class="row"><h2 class="grow">Phones</h2><button data-close class="go">Done</button></div><span class="soft">Each person scans their own code, on the same Wi-Fi as this PC. Their phone only changes their own monitor.</span><div class="seg" style="flex-wrap:wrap">${S.mixes.map((m) => `<button data-who="${m.id}" aria-pressed="${m === who}">${esc(m.name)}</button>`).join('')}</div>
+    <div class="qr">${address ? q.createSvgTag({ cellSize: 6, margin: 12, scalable: true }) : 'This PC isn\u2019t on a network.'}</div>${address ? `<span class="soft" style="user-select:text;-webkit-user-select:text;overflow-wrap:anywhere;text-align:center">${esc(url)}</span>` : ''}
+    ${S.addresses.length > 1 ? `<label class="row"><span class="soft">Doesn\u2019t open? Try this PC\u2019s other address</span><select id="paddr">${S.addresses.map((a) => option(a, a, address)).join('')}</select></label>` : ''}<div class="row"><button data-newkey>New code for ${esc(who.name)}</button><button class="end" data-off2>Turn phones off</button></div>`;
+  };
+  body();
+  dialog.onclose = () => { dialog.onclick = dialog.onchange = null; };
+  dialog.onclick = async (e) => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.who) { who = S.mixes.find((m) => m.id === b.dataset.who); body(); } if ('newkey' in b.dataset) { await act('newKey', { id: who.id }); body(); } if ('off2' in b.dataset) { await act('phones', { on: false }); dialog.close(); } };
+  dialog.onchange = (e) => { if (e.target.id === 'paddr') { address = e.target.value; body(); } };
+  dialog.showModal();
 };
 dialog.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) dialog.close(); });
 
@@ -339,7 +468,13 @@ const DO = {
   lock: () => { locked = !locked; draw(); say(locked ? 'Locked. STOP still works.' : ''); },
   mutefx: () => { const on = !S.fx.every((s) => s.mute); post('/api/set', S.fx.map((s) => ({ at: s.id + '/mute', to: on ? 1 : 0 }))).then(refresh); },
   dry: () => { const on = !all().every((s) => s.dry || !s.plugins.length) || !all().some((s) => s.dry); post('/api/set', all().map((s) => ({ at: s.id + '/dry', to: on ? 1 : 0 }))).then(refresh); },
-  tap: () => act('tap'), add: addPlugin, measure: () => { say('Checking\u2026'); return act('measure', { id: rack }); },
+  tap: () => act('tap'), add: addPlugin, split: () => act('split', { id: rack, on: true, freq: false }), unsplit: () => act('split', { id: rack, on: false }), ab: () => act('ab', { id: rack }), phones: phonesDialog,
+  buildMix: () => act('buildMix', { id: S.mixes[mix].id }), buildAll: () => act('buildMix'),
+  withMonitors: () => { withMonitors = !withMonitors; draw(); }, startCheck: async () => { const c = M?.check; const r = await act('startCheck', { steps: S.check && c ? c.byStep : byStep, monitors: withMonitors }); if (r.ok) { await meters(); draw(); } },
+  bringUp: async () => { if (await sure('Bring the faders up?', 'Every fader that\u2019s down goes to \u221212. If the sound is on, the band will hear it.', 'Bring them up')) act('bringUp'); },
+  record: async () => { if (M?.tape.recording) return act('record', { on: false }); await act('record', { on: true }); await meters(); draw(); },
+  play: async (b) => { const r = await act('play', { id: b.dataset.id }); if (r.ok) { await meters(); draw(); } }, stopPlay: async () => { await act('stopPlay'); await meters(); draw(); },
+  deleteTake: async (b) => { const x = S.tape.find((t) => t.id === b.dataset.id); if (await sure(`Delete ${x.name}?`, 'It goes to the recycle bin.', 'Delete')) act('deleteTake', { id: x.id }); }, measure: () => { say('Checking\u2026'); return act('measure', { id: rack }); },
   saveChain: async () => { const name = await askName('Save this chain', byId(rack).name + ' live'); if (name) act('saveChain', { id: rack, name }); },
   loadChain: async () => { const name = await choose('Load a chain', S.chains.map((c) => [c.name, `${c.name} (${c.plugins.join(', ')})`]), 'Load it'); if (name) act('loadChain', { id: rack, name }); },
   copyChain: async () => { const to = await choose('Copy these plugins to', all().filter((s) => s.id !== rack).map((s) => [s.id, s.name + (s.plugins.length ? ', replaces its plugins' : '')]), 'Copy'); if (to) act('copyChain', { id: rack, to }); },
@@ -354,12 +489,25 @@ const DO = {
   bad: async () => { plugins = await (await fetch('/api/plugins')).json(); if (await ask(`<h2>These didn\u2019t open</h2><div class="found">${plugins.bad.map((b) => `<div class="panel"><b>${esc(b.name)}</b><br><span class="soft">${esc(b.why)}</span></div>`).join('')}</div>${buttons('Try them again')}`)) act('scan', { again: true }); },
 };
 document.addEventListener('click', async (e) => {
+  held = false;
   const b = e.target.closest('button');
   if (!b || b.closest('dialog')) return;
   const d = b.dataset;
-  if (d.do) return DO[d.do] ? DO[d.do](b) : act(d.do, { ...(d.id && { id: d.id }), ...(d.to != null && { to: +d.to }) });
+  if (d.do) return DO[d.do] ? DO[d.do](b) : act(d.do, { ...(d.id && { id: d.id }), ...(d.by && { by: +d.by }) });
   if (d.view) return show(d.view);
   if (d.rack) { rack = d.rack; return show('Rack'); }
+  if (d.recipe) { const m = S.mixes[mix]; return act('recipe', { id: m.id, key: d.recipe, to: m.recipe[d.recipe] + +d.by }); }
+  if (d.target) return act('target', { id: d.target, to: Math.round((byId(d.target).target + d.by * 0.5) * 10) / 10 });
+  if (d.mine) return act('mine', { id: S.mixes[mix].id, strip: d.mine, on: b.getAttribute('aria-pressed') !== 'true' });
+  if (d.freq) return act('split', { id: rack, on: true, freq: d.freq === '1' });
+  if (d.editknob) return editKnob(+d.editknob);
+  if (d.pickmode) { byStep = d.pickmode === '1'; return draw(); }
+  if (d.mode) { await act('check', { button: 'mode', step: +d.mode }); await meters(); return draw(); }
+  if (d.press) return act('check', { button: d.press });
+  if (d.goto) return act('check', { button: 'goto', step: +d.goto });
+  if (d.card) { const c = M.check.cards.find((x) => x.id === d.card); return act('check', { id: d.card, button: ['skipped', 'not heard', 'listening', 'hiss', 'fader down'].includes(c.state) ? 'skip' : 'redo' }); }
+  if (d.fix) return act('fix', { id: d.fix });
+  if (d.keep) return act('keep', { id: d.keep });
   if (d.mix) { mix = +d.mix; return show('Monitors'); }
   if (d.layer) { layer = d.layer; return draw(); }
   if (d.flip) { const [id, what] = d.flip.split('/'), on = !byId(id)[what]; keep(d.flip, on); draw(); return post('/api/set', [{ at: d.flip, to: on ? 1 : 0 }]).then(refresh); }
@@ -379,16 +527,21 @@ document.addEventListener('change', (e) => {
   const v = el.value;
   el.blur();
   if (el.dataset.edit) { const [id, what] = el.dataset.edit.split(':'); act('edit', { id, [what]: what === 'name' ? v.toUpperCase() : what === 'part' ? v : +v }); }
+  else if (el.id === 'tseek') act('seek', { to: +v });
   else if (el.id === 'solo') act('soloOut', { out: +v });
   else if (el.id === 'card' && v !== '') act('card', S.card.cards[v]);
 });
 
 //---------------------------------------------------------------- meters, and noticing changes
+const meters = async () => { M = await (await fetch('/api/meters')).json(); };
+let tapeWas = '';
 (async () => {
   await refresh();
   for (;;) {
     try {
-      M = await (await fetch('/api/meters')).json();
+      await meters();
+      const now = `${M.tape.recording}${M.tape.playing}${M.check?.state}${M.check?.byStep}`;
+      if (now !== tapeWas) { tapeWas = now; if (S) await refresh(); }
       if (!live) { live = true; await refresh(); }
       if (!S || (M.rev !== S.rev && !drag && !waiting.size)) await refresh();
       paint();
