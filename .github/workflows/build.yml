@@ -21,6 +21,11 @@ jobs:
           choco install innosetup --no-progress -y
           python -m pip install -q pytest playwright
           python -m playwright install chromium
+      - uses: actions/cache@v4
+        with:
+          path: build
+          key: build-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
+          restore-keys: build-${{ hashFiles('CMakeLists.txt') }}-
       - name: Build
         shell: bash
         run: |

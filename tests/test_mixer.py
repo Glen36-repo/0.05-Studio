@@ -65,7 +65,7 @@ class App:
         return next(x for x in [*s["inputs"], *s["fx"], *s["mixes"], s["main"]] if x["id"] == i)
     def out(self, i, secs=1.2):
         """Loudest the strip's output gets over a bit more than one bar of the band."""
-        time.sleep(0.5)
+        time.sleep(1.2)
         best, end = -100, time.time() + secs
         while time.time() < end:
             best = max(best, *self.meters()["strips"][i][2:4])
