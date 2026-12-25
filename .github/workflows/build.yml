@@ -19,7 +19,7 @@ jobs:
         run: |
           nuget install Microsoft.Web.WebView2 -Version 1.0.1901.177 -OutputDirectory packages
           choco install innosetup --no-progress -y
-          python -m pip install -q pytest playwright
+          python -m pip install -q pytest playwright pillow
           python -m playwright install chromium
       - uses: actions/cache@v4
         with:
@@ -47,6 +47,10 @@ jobs:
         env:
           FAKE_ASIO: "1"
         run: python -m pytest -q tests
+      - name: Show the plugin window
+        if: always()
+        shell: bash
+        run: if [ -f dist/plugin.jpg ]; then echo "PICTURE"; base64 -w 3000 dist/plugin.jpg; echo "END PICTURE"; fi
       - name: Make the installer and try it
         shell: pwsh
         run: |

@@ -1,5 +1,9 @@
 # Changes
 
+## 0.2.1
+- Tap a plugin's name on the Mix screen, or on its card in the Rack, to open the plugin's own window.
+- The scroll wheel moves the fader, pan, slider or knob it's over: half a dB a click, 0.1 with Shift. Scrolling a page doesn't move faders it passes.
+
 ## 0.2.0
 - **AUTO soundcheck**, on the fly or step by step, with a target for each part in each scene. Learn, Analyse with Fix and Keep. The same sums as Auto Mix Live, except instruments are measured over 0.4 s.
 - **Monitor mixes build themselves** from a recipe for each person, at soundcheck or on a button.

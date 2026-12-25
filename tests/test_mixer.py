@@ -10,7 +10,8 @@ WIN = sys.platform == "win32"
 
 
 class App:
-    def __init__(self, data, port=8791, extra=()):
+    def __init__(self, data, port=8791, extra=(), window=False):
+        self.window = window
         self.data, self.url, self.extra = Path(data), f"http://127.0.0.1:{port}", extra
         self.port = port
         self.start()
@@ -27,7 +28,7 @@ class App:
                     else:
                         os.symlink(p, plugins / p.name)
         card = [] if "--real" in self.extra else ["--pretend"]
-        cmd = [str(EXE), *card, "--no-window", "--data", str(self.data), "--port", str(self.port), "--plugins", str(plugins), *[e for e in self.extra if e != "--real"]]
+        cmd = [str(EXE), *card, *([] if self.window else ["--no-window"]), "--data", str(self.data), "--port", str(self.port), "--plugins", str(plugins), *[e for e in self.extra if e != "--real"]]
         self.p = subprocess.Popen(cmd if WIN else ["xvfb-run", "-a", *cmd], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=not WIN)
         for _ in range(150):
             try:

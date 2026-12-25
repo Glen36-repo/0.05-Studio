@@ -147,3 +147,64 @@ def test_a_phone_moves_only_its_own_monitor(app, page):  # noqa: F811
     assert app.strip("ch6")["sends"][1] == -100
     page.click("[data-off2]")
     ph.wait_for_function("document.querySelector('#msg').textContent.includes('reach')", timeout=15000)
+
+
+def test_the_scroll_wheel_moves_what_its_over(app, page):  # noqa: F811
+    app.set(ch1__fader=-10, ch2__fader=-10)
+    page.wait_for_function("document.querySelector('[data-db=\"ch2/fader\"]').textContent.includes('10.0')")
+
+    def over(sel, clicks, dy=-100):
+        page.mouse.move(5, 300)
+        time.sleep(0.4)
+        page.locator(sel).first.hover()
+        for _ in range(clicks):
+            page.mouse.wheel(0, dy)
+        time.sleep(0.6)
+
+    over('[data-fader="ch1/fader"]', 4)
+    assert app.strip("ch1")["fader"] == -8 and app.strip("ch2")["fader"] == -10
+    over('[data-fader="ch1/fader"]', 2, 100)
+    assert app.strip("ch1")["fader"] == -9
+    over('[data-fader="ch1/fader"]', 10, -10)           # a trackpad: ten little ones make a click
+    assert app.strip("ch1")["fader"] == -8.5
+    page.keyboard.down("Shift")
+    over('[data-fader="ch1/fader"]', 3)
+    page.keyboard.up("Shift")
+    assert app.strip("ch1")["fader"] == pytest.approx(-8.2)
+    over('[data-fader="ch3/fader"]', 1)                 # from off it comes in quietly
+    assert app.strip("ch3")["fader"] == -40
+    over('[data-fader="ch3/fader"]', 1, 100)
+    assert app.strip("ch3")["fader"] == -100
+    over('[data-fader="ch2/fader"]', 60)
+    assert app.strip("ch2")["fader"] == 10
+    over('[data-pan="ch1"]', 2)
+    assert app.strip("ch1")["pan"] == pytest.approx(0.1)
+    page.click("[data-do=lock]")
+    page.mouse.move(*[v + 60 for v in (page.locator('[data-fader="ch1/fader"]').bounding_box()[k] for k in "xy")])
+    page.mouse.wheel(0, -100)
+    time.sleep(0.5)
+    assert app.strip("ch1")["fader"] == pytest.approx(-8.2)
+    page.click("[data-do=lock]")
+    # running down the Rack page doesn't move the sliders that go past under the mouse
+    page.click('.name[data-rack="ch1"]')
+    page.wait_for_selector(".knobs")
+    page.set_viewport_size({"width": 1440, "height": 640})
+    before = app.strip("ch1")
+    page.mouse.move(500, 130)
+    time.sleep(0.4)
+    for _ in range(12):
+        page.mouse.wheel(0, 60)
+        time.sleep(0.05)
+        if page.evaluate("document.elementFromPoint(500, 400)?.closest('.slide') != null"):
+            page.mouse.move(500, 400)
+    time.sleep(0.6)
+    assert page.evaluate("document.querySelector('main .scroll').scrollTop") > 100
+    assert {k: before[k] for k in ("fader", "trim", "fx")} == {k: app.strip("ch1")[k] for k in ("fader", "trim", "fx")}
+
+
+def test_a_plugins_name_on_the_mix_opens_its_window(app, page):  # noqa: F811
+    app.ok("addPlugin", id="ch1", plugin=app.plugin("Test Kit"))
+    page.click(".strip [data-window]")
+    assert app.wait(lambda: app.strip("ch1")["plugins"][0]["open"])
+    page.click(".strip .plugs .add")
+    page.wait_for_selector(".card .title")

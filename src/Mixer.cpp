@@ -35,6 +35,9 @@ public:
         setTopLeftPosition (120 + 36 * (nth % 8), 90 + 36 * (nth % 8));
         setAlwaysOnTop (true);                  // so it doesn't vanish behind the mixer
         setVisible (true);
+        if (auto* d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())     // all of it on the screen, title bar included
+            setBounds (getBounds().constrainedWithin (d->userArea.reduced (0, 40)));
+        toFront (true);
     }
     void closeButtonPressed() override { juce::MessageManager::callAsync (onClose); }
 private:

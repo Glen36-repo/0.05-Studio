@@ -53,3 +53,42 @@ def test_a_real_crash_in_a_plugin_doesnt_stop_the_program(app):  # noqa: F811
     before = app.meters()
     time.sleep(1)
     assert app.meters()["running"] and app.p.poll() is None and before["running"]
+
+
+def test_a_plugins_own_window_shows_over_the_mixer(tmp_path, scanned):  # noqa: F811
+    import ctypes
+    from ctypes import wintypes
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "plugins.xml").write_text(scanned[0])
+    os.symlink(scanned[1], tmp_path / "plugins", target_is_directory=True)
+    a = App(data, window=True)
+    try:
+        assert a.wait(lambda: a.state()["screens"] >= 1, 40)
+        time.sleep(3)
+        r = a.ok("addPlugin", id="ch1", plugin=a.plugin("Test Kit"))
+        a.ok("openPlugin", id=r["slot"])
+        time.sleep(3)
+        user, found = ctypes.windll.user32, []
+
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def each(h, _):                                 # comes front to back
+            text = ctypes.create_unicode_buffer(200)
+            user.GetWindowTextW(h, text, 200)
+            if user.IsWindowVisible(h) and ("STEW" in text.value or "Studio Mix Live" in text.value):
+                box = wintypes.RECT()
+                user.GetWindowRect(h, ctypes.byref(box))
+                found.append((text.value, box.left, box.top, box.right - box.left, box.bottom - box.top))
+            return True
+
+        user.EnumWindows(each, 0)
+        os.makedirs("dist", exist_ok=True)
+        try:
+            from PIL import ImageGrab
+            ImageGrab.grab().convert("RGB").save("dist/plugin.jpg", quality=60)
+        except Exception as e:                          # only a picture for looking at
+            print("no picture:", e)
+        assert len(found) == 2 and "Test Kit" in found[0][0], found
+        assert found[0][1] >= 0 and found[0][2] >= 0 and found[0][3] > 150 and found[0][4] > 80, found
+    finally:
+        a.kill()

@@ -129,6 +129,37 @@ document.addEventListener('pointermove', (e) => {
 const drop = (e) => { setTimeout(() => { held = false; }, 30);  if (drag && e.pointerId === drag.id) { drag = null; setTimeout(refresh, 80); } };
 document.addEventListener('pointerup', drop);
 document.addEventListener('pointercancel', drop);
+// The scroll wheel moves whatever fader, pan or knob it's over. Shift is finer. A scroll that started somewhere else
+// carries on scrolling, so running down a page doesn't move the faders it passes.
+const DIALS = ['fader', 'pan', 'range', 'knob'];
+let wheel = { key: '', at: 0, left: 0 }, wheeling = '', wheelEnd = 0;
+document.addEventListener('wheel', (e) => {
+  const el = e.target.closest?.('[data-fader],[data-pan],[data-range],[data-knob]'), kind = el && DIALS.find((k) => el.dataset[k]), key = el ? kind + el.dataset[kind] : '';
+  const now = performance.now(), same = now - wheel.at < 250;
+  if (same && !wheel.key) { wheel.at = now; return; }
+  if (!same || key !== wheel.key) wheel = { key, at: now, left: 0 };
+  wheel.at = now;
+  if (!el || e.ctrlKey || locked || drag) return;
+  e.preventDefault();
+  const by = -(e.deltaY || (e.shiftKey ? e.deltaX : 0)) / (e.deltaMode === 1 ? 3 : e.deltaMode === 2 ? 1 : 100);
+  wheel.left += Math.max(-3, Math.min(3, by));
+  const n = Math.trunc(wheel.left + Math.sign(wheel.left) * 0.01), d = el.dataset, up = n > 0, fine = e.shiftKey;
+  if (!n) return;
+  wheel.left -= n;
+  wheeling = el.dataset[kind];
+  clearTimeout(wheelEnd);
+  wheelEnd = setTimeout(() => { wheeling = ''; refresh(); }, 300);
+  if (kind === 'fader') {
+    let v = levelOf(d.fader);
+    for (let i = 0; i < Math.abs(n); i++) {
+      if (v <= -60) v = up ? -40 : OFF;
+      else { const s = v > -20 || (v === -20 && up) ? (fine ? 0.1 : 0.5) : 2; v = Math.round((v + (up ? s : -s)) * 10) / 10; if (v < -40) v = up ? -40 : OFF; }
+    }
+    moveTo(d.fader, v);
+  } else if (kind === 'pan') panTo(d.pan, Math.round((byId(d.pan).pan + n * 0.05) * 20) / 20);
+  else if (kind === 'knob') knobTo(d.knob, levelOf(d.knob) + n * (fine ? 0.005 : 0.02));
+  else rangeTo(el, d.log ? levelOf(d.range) * 2 ** (n / (fine ? 24 : 12)) : levelOf(d.range) + n * 0.5);
+}, { passive: false });
 document.addEventListener('dblclick', (e) => { const p = e.target.closest('[data-pan]'); if (p) panTo(p.dataset.pan, 0); });
 document.addEventListener('keydown', (e) => {
   const el = document.activeElement, d = el?.dataset ?? {};
@@ -143,11 +174,11 @@ document.addEventListener('keydown', (e) => {
 
 //---------------------------------------------------------------- Mix
 const LAYERS = { All: () => true, Vocals: (s) => s.part === 'v', Band: (s) => 'gbdo'.includes(s.part), FX: (s) => s.part === 'f' };
-const plugRow = (p) => `<span class="${p.fault ? 'fault' : p.on ? '' : 'off'}">${esc(p.name)}${p.fault ? ' !' : ''}</span>`;
-const plugList = (s) => { const n = s.plugins.length; return s.plugins.slice(0, n > 4 ? 3 : 4).map(plugRow).join('') + (n > 4 ? `<span class="add">${n - 3} more</span>` : n < 4 ? '<span class="add">+</span>' : ''); };
+const plugRow = (s, p) => `<button class="${p.fault ? 'fault' : p.on ? '' : 'off'}" ${p.fault ? `data-rack="${s.id}"` : `data-window="${p.id}"`} title="${p.fault ? 'Something went wrong. Look in the Rack' : 'Open its window'}">${esc(p.name)}${p.fault ? ' !' : ''}</button>`;
+const plugList = (s) => { const n = s.plugins.length; return s.plugins.slice(0, n > 4 ? 3 : 4).map((p) => plugRow(s, p)).join('') + (n > 4 ? `<button class="add" data-rack="${s.id}">${n - 3} more</button>` : n < 4 ? `<button class="add" data-rack="${s.id}" aria-label="${esc(s.name)} plugins">${n ? '+' : '+ Plugin'}</button>` : ''); };
 const stripHtml = (s) => `<section class="strip ${cls(s)}" aria-label="${esc(s.name)}">
   <button class="name" data-rack="${s.id}">${esc(s.name)}</button>
-  <button class="plugs" data-rack="${s.id}" aria-label="${esc(s.name)} plugins">${plugList(s)}</button>
+  <div class="plugs">${plugList(s)}</div>
   <div class="mini"><span>${s.dry ? 'Plugins off' : 'Plugins'}</span><b class="${s.ms > 0.05 ? 'amber' : ''}">${ms(s.ms)}</b></div>
   ${pan(s)}
   ${fader(s.id + '/fader', s.fader, s.name, meter(s.id, 2) + (s.stereo ? meter(s.id, 3) : ''))}
@@ -172,16 +203,16 @@ const drawMix = () => {
 const extraDelay = (p) => p.measuredMs != null && p.measuredMs - p.ms > 0.4;
 const delayText = (p) => `<b class="${p.ms > 0.5 || extraDelay(p) ? 'amber' : 'soft'}">${p.ms < 0.05 && !extraDelay(p) ? 'No delay' : 'Adds ' + ms(p.ms)}</b>`;
 const toggle = (p) => `<button class="switch" role="switch" aria-checked="${p.on}" aria-label="${esc(p.name)} on" data-slot="${p.id}" data-on="${p.on ? 0 : 1}"></button>`;
-const openOr = (p) => p.fault ? `<button data-do="retryPlugin" data-id="${p.id}">Try again</button>` : `<button data-do="openPlugin" data-id="${p.id}">${p.open ? 'Bring to front' : 'Open'}</button>`;
+const openOr = (p) => p.fault ? `<button data-do="retryPlugin" data-id="${p.id}">Try again</button>` : `<button class="open" data-window="${p.id}">${p.open ? 'Bring to front' : 'Open plugin'}</button>`;
 const mover = (p, back, on) => `<button class="small" data-do="movePlugin" data-id="${p.id}" data-by="-1" ${back ? '' : 'disabled'} aria-label="Move ${esc(p.name)} earlier">\u25C0</button><button class="small" data-do="movePlugin" data-id="${p.id}" data-by="1" ${on ? '' : 'disabled'} aria-label="Move ${esc(p.name)} later">\u25B6</button>`;
 const card = (p, i, back, on) => `<section class="card ${p.fault ? 'fault' : p.on ? '' : 'off'}" aria-label="${esc(p.name)}">
   <div class="row"><span class="soft">${i + 1}</span><span class="soft grow">${esc(p.maker)}</span>${toggle(p)}</div>
-  <div class="title">${esc(p.name)}</div>
+  ${p.fault ? `<div class="title">${esc(p.name)}</div>` : `<button class="title" data-window="${p.id}" title="Open its window">${esc(p.name)}</button>`}
   ${p.fault ? `<div class="amber grow">${esc(p.fault)}. ${p.missing ? 'Its settings are kept.' : 'The channel is running without it.'}</div>`
     : `<div class="grow">${delayText(p)}${extraDelay(p) ? `<div class="amber">Measured ${ms(p.measuredMs)}. It doesn\u2019t say so.</div>` : ''}</div>`}${openOr(p)}
   <div class="row">${mover(p, back, on)}<button class="x end" data-do="removePlugin" data-id="${p.id}" aria-label="Remove ${esc(p.name)}">\u2715</button></div>
 </section>`;
-const laneRow = (p) => `<div class="lanerow ${p.fault ? 'fault' : p.on ? '' : 'off'}">${toggle(p)}<div class="grow"><b>${esc(p.name)}</b><br><span class="soft">${p.fault ? esc(p.fault) : delayText(p)}</span></div>${openOr(p).replace('<button', '<button class="small"')}${mover(p, true, true)}<button class="x" data-do="removePlugin" data-id="${p.id}" aria-label="Remove ${esc(p.name)}">\u2715</button></div>`;
+const laneRow = (p) => `<div class="lanerow ${p.fault ? 'fault' : p.on ? '' : 'off'}">${toggle(p)}<div class="grow"><b>${esc(p.name)}</b><br><span class="soft">${p.fault ? esc(p.fault) : delayText(p)}</span></div>${openOr(p).replace('class="open"', '').replace('<button', '<button class="small"').replace('Open plugin', 'Open')}${mover(p, true, true)}<button class="x" data-do="removePlugin" data-id="${p.id}" aria-label="Remove ${esc(p.name)}">\u2715</button></div>`;
 const addTo = (lane, text = 'Add<br>plugin') => `<button class="add" data-do="add" data-lane="${lane}">${text}</button>`;
 const splitHtml = (s) => { const f = s.split.freq, side = (n) => s.plugins.filter((p) => p.lane === n), room = s.plugins.length < 8;
   return `<section class="split" aria-label="Split"><div class="row"><b>Split in two</b><div class="seg"><button class="small" data-freq="0" aria-pressed="${!f}">Side by side</button><button class="small" data-freq="1" aria-pressed="${f}">By frequency</button></div><button class="small end" data-do="unsplit">Remove split</button></div>
@@ -265,7 +296,7 @@ const swap = (sel, html) => { const el = $(sel); if (el && el.dataset.was !== ht
 const paintCheck = () => {
   const c = M.check;
   if (!c) return;
-  if (c.state === 'running') c.cards.forEach((x) => { const s = byId(x.id); if (s && Math.abs(s.fader - x.fader) > 0.02 && !waiting.has(x.id + '/fader') && !(drag && drag.el.dataset.fader === x.id + '/fader')) showLevel(x.id + '/fader', x.fader); });
+  if (c.state === 'running') c.cards.forEach((x) => { const s = byId(x.id); if (s && Math.abs(s.fader - x.fader) > 0.02 && !waiting.has(x.id + '/fader') && wheeling !== x.id + '/fader' && !(drag && drag.el.dataset.fader === x.id + '/fader')) showLevel(x.id + '/fader', x.fader); });
   if (view !== 'Soundcheck' || held) return;
   swap('#csteps', checkSteps(c)); swap('#cprompt', checkPrompt(c)); swap('#ccards', checkCards(c));
   const p = $('#cprompt'); if (p) p.className = 'prompt ' + kindCls(c.prompt.kind);
@@ -321,7 +352,7 @@ const drawSetup = () => {
 };
 
 //---------------------------------------------------------------- drawing
-const busy = () => drag || held || (document.activeElement?.closest?.('main') && document.activeElement.matches('input,select'));
+const busy = () => drag || held || wheeling || (document.activeElement?.closest?.('main') && document.activeElement.matches('input,select'));
 const draw = () => {
   if (!S) return;
   $('#nav').innerHTML = SCREENS.map((n) => `<button data-view="${n}" ${n === view ? 'aria-current="page"' : ''}>${n}</button>`).join('');
@@ -494,6 +525,7 @@ document.addEventListener('click', async (e) => {
   if (!b || b.closest('dialog')) return;
   const d = b.dataset;
   if (d.do) return DO[d.do] ? DO[d.do](b) : act(d.do, { ...(d.id && { id: d.id }), ...(d.by && { by: +d.by }) });
+  if (d.window) { const r = await act('openPlugin', { id: d.window }); if (r.ok) say('Its window is open. Close it with its X when you\u2019re done.'); return; }
   if (d.view) return show(d.view);
   if (d.rack) { rack = d.rack; return show('Rack'); }
   if (d.recipe) { const m = S.mixes[mix]; return act('recipe', { id: m.id, key: d.recipe, to: m.recipe[d.recipe] + +d.by }); }
@@ -543,7 +575,7 @@ let tapeWas = '';
       const now = `${M.tape.recording}${M.tape.playing}${M.check?.state}${M.check?.byStep}`;
       if (now !== tapeWas) { tapeWas = now; if (S) await refresh(); }
       if (!live) { live = true; await refresh(); }
-      if (!S || (M.rev !== S.rev && !drag && !waiting.size)) await refresh();
+      if (!S || (M.rev !== S.rev && !drag && !wheeling && !waiting.size)) await refresh();
       paint();
     } catch { if (live) { live = false; if (S) head(); } }
     await new Promise((f) => setTimeout(f, live ? 50 : 1000));
