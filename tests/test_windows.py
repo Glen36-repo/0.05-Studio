@@ -86,7 +86,7 @@ def test_a_plugins_own_window_shows_over_the_mixer(tmp_path, scanned):  # noqa: 
                 if user.IsWindowVisible(h) and name:
                     box = wintypes.RECT()
                     user.GetWindowRect(h, ctypes.byref(box))
-                    found.append((name, box.left, box.top, box.right - box.left, box.bottom - box.top, h))
+                    found.append((name, box.left, box.top, box.right - box.left, box.bottom - box.top, h, "top-most" if user.GetWindowLongW(h, -20) & 8 else ""))
                 return True
 
             user.EnumWindows(each, 0)

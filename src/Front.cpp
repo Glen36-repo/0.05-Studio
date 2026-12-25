@@ -7,26 +7,23 @@ void bringForward (juce::Component& c)
 {
    #if JUCE_WINDOWS
     // The mixer's screen is drawn by another process (Edge inside our window, or a browser), so after a click there Windows
-    // can refuse to let this one put a window in front. Out of the top layer and back in usually does it. If not, a tap
-    // of Alt from us counts as the last thing pressed, which is what Windows goes by.
-    if (auto* peer = c.getPeer())
+    // won't let this one raise an ordinary window. Making it top-most is always allowed, and puts it first of those too.
+    // (Ten ways tried on Windows, 25/12/2026.) Don't take it out of top-most first: our own window then ended up in front.
+    auto raise = [] (juce::Component& w)
     {
-        const auto h = (HWND) peer->getNativeHandle();
-        ShowWindow (h, IsIconic (h) ? SW_RESTORE : SW_SHOW);
-        SetWindowPos (h, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-        SetWindowPos (h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
-        SetForegroundWindow (h);
-        if (GetForegroundWindow() != h)
+        if (auto* peer = w.getPeer())
         {
-            INPUT tap[2] {};
-            for (auto& k : tap) { k.type = INPUT_KEYBOARD; k.ki.wVk = VK_MENU; }
-            tap[1].ki.dwFlags = KEYEVENTF_KEYUP;
-            SendInput (2, tap, sizeof (INPUT));
-            SetForegroundWindow (h);
-            SetWindowPos (h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+            const auto h = (HWND) peer->getNativeHandle();
+            if (IsIconic (h)) ShowWindow (h, SW_RESTORE);
+            SetWindowPos (h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOSENDCHANGING | SWP_SHOWWINDOW);
         }
-        return;
-    }
+    };
+    raise (c);
+    if (auto* peer = c.getPeer()) SetForegroundWindow ((HWND) peer->getNativeHandle());      // so typing goes to it, if Windows agrees
+    raise (c);
+    juce::Timer::callAfterDelay (150, [safe = juce::Component::SafePointer<juce::Component> (&c), raise] { if (safe != nullptr && safe->isVisible()) raise (*safe); });
    #endif
+   #if ! JUCE_WINDOWS
     c.toFront (true);
+   #endif
 }

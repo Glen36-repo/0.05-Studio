@@ -25,7 +25,9 @@ jobs:
         with:
           path: build
           key: build-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
-          restore-keys: build-${{ hashFiles('CMakeLists.txt') }}-
+          restore-keys: |
+            build-${{ hashFiles('CMakeLists.txt') }}-
+            build-
       - name: Build
         shell: bash
         run: |
