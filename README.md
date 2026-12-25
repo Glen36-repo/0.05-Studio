@@ -2,7 +2,7 @@
 
 The rehearsal mixer. The Studio 192's inputs come in over USB, go through FabFilter, Waves or any other VST3 plugins, and go back out as the main mix and a mix for each monitor.
 
-One of three: **Auto Mix Live** (0.05-auto-mix) looks after the StudioLive 24R at gigs, **Studio Mix Live** is this, and the **Plugin Host** for gigs comes later.
+One of three: **Auto Mix Live** (0.05-auto-mix) looks after the StudioLive 24R at gigs, **Studio Mix Live** (0.05-studio) is this, and the **Plugin Host** for gigs comes later.
 
 ## Using it the first time
 1. In Universal Control, turn the Studio 192's own mixer down. Otherwise everyone hears everything twice.
