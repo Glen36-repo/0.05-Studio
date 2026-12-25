@@ -46,6 +46,7 @@ def test_lock_stops_everything_but_stop(app, page):  # noqa: F811
     page.click("#sound")
     assert app.wait(lambda: app.state()["sound"])
     page.click("[data-do=lock]")
+    page.wait_for_selector("body.locked")
     drag(page, '[data-fader="ch1/fader"]', -200)
     time.sleep(0.3)
     assert app.strip("ch1")["fader"] == -100
@@ -180,6 +181,7 @@ def test_the_scroll_wheel_moves_what_its_over(app, page):  # noqa: F811
     over('[data-pan="ch1"]', 2)
     assert app.strip("ch1")["pan"] == pytest.approx(0.1)
     page.click("[data-do=lock]")
+    page.wait_for_selector("body.locked")
     page.mouse.move(*[v + 60 for v in (page.locator('[data-fader="ch1/fader"]').bounding_box()[k] for k in "xy")])
     page.mouse.wheel(0, -100)
     time.sleep(0.5)

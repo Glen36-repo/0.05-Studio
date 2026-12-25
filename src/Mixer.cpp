@@ -303,7 +303,7 @@ Param* Mixer::param (const String& at, float& lo, float& hi)
     return nullptr;
 }
 
-String Mixer::set (const var& changes)
+String Mixer::set (const var& changes, float glide)
 {
     const juce::ScopedLock l (lock);
     auto* list = changes.getArray();
@@ -325,7 +325,7 @@ String Mixer::set (const var& changes)
         float lo, hi;
         const String at = c["at"];
         auto* p = param (at, lo, hi);
-        p->set (juce::jlimit (lo, hi, (float) (double) c["to"]));
+        p->set (juce::jlimit (lo, hi, (float) (double) c["to"]), glide);
         if (check && at.endsWith ("/fader")) check->touched (at.upToFirstOccurrenceOf ("/", false, false).toStdString(), p->get());
     }
     if (key.contains ("/knob/") && ! knobsWaiting.exchange (true)) juce::MessageManager::callAsync ([this] { applyKnobs(); });
@@ -573,7 +573,7 @@ var Mixer::sessionVar()
         put (info, n.strip->id, obj ({ { "me", m.recipe.me }, { "own", m.recipe.mine }, { "singers", m.recipe.singers }, { "guitars", m.recipe.guitars }, { "low", m.recipe.low }, { "mine", mine }, { "key", m.key }, { "built", m.built } }));
     }
     return obj ({ { "version", 2 }, { "targets", targets }, { "ab", abs }, { "mixInfo", info }, { "nextId", nextId }, { "inputs", in }, { "fx", fx }, { "mixes", mix }, { "main", stripVar (g.main, true) }, { "groups", groups },
-                  { "soloOut", engine.soloOut.load() }, { "bpm", engine.bpm.load() }, { "scenes", scenes }, { "sceneNow", sceneNow }, { "chains", chains }, { "card", cardWant } });
+                  { "soloOut", engine.soloOut.load() }, { "bpm", engine.bpm.load() }, { "scenes", scenes }, { "sceneNow", sceneNow }, { "chains", chains }, { "card", cardWant }, { "claude", claudeMay } });
 }
 
 Mixer::StripPtr Mixer::stripFrom (const var& v, Strip::Kind kind, const String& id)
@@ -611,6 +611,7 @@ bool Mixer::load (const var& v)
     if (v["scenes"].isArray()) scenes = v["scenes"];
     if (v["chains"].isArray()) chains = v["chains"];
     sceneNow = v["sceneNow"]; cardWant = v["card"];
+    claudeMay = (bool) v.getProperty ("claude", true);
     if (v["targets"].isObject()) targets = v["targets"];
     if (auto* o = v["ab"].getDynamicObject()) for (auto& p : o->getProperties()) ab[p.name.toString()] = p.value;
     if (auto* o = v["mixInfo"].getDynamicObject())
@@ -666,7 +667,7 @@ var Mixer::state()
     return obj ({ { "rev", rev.load() }, { "version", APP_VERSION }, { "pretend", pretend }, { "sound", soundIsOn() }, { "inputs", in }, { "fx", fx }, { "mixes", mix }, { "main", stripVar (g.main, false) },
                   { "groups", groups }, { "scenes", sc }, { "sceneNow", sceneNow }, { "chains", ch }, { "card", c }, { "plugins", plugins.progress() }, { "bpm", engine.bpm.load() },
                   { "soloOut", engine.soloOut.load() }, { "undo", undos.empty() ? var() : var (undos.back().label) }, { "note", note },
-                  { "check", check ? var (true) : var() }, { "finds", finds }, { "tape", tape.toVar() }, { "phones", phonePort } });
+                  { "check", check ? var (true) : var() }, { "finds", finds }, { "tape", tape.toVar() }, { "phones", phonePort }, { "locked", locked }, { "claude", obj ({ { "may", claudeMay }, { "said", claudeSaid }, { "count", claudeCount } }) } });
 }
 
 var Mixer::meters()
@@ -801,6 +802,7 @@ var Mixer::act (const var& w)
         u.back();
         return done();
     }
+    if (what == "lock" || what == "claude") { const juce::ScopedLock l (lock); (what == "lock" ? locked : claudeMay) = (bool) w["on"]; return done(); }
     if (what == "noted") { const juce::ScopedLock l (lock); note = {}; ++rev; return good(); }
 
     //---------------- plugins

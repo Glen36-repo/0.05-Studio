@@ -8,10 +8,11 @@ Owner: Glen (bass, sound, lights). Plain, short Australian English on screen. Th
 - Faders move by themselves only while a soundcheck runs, 6 dB either way at most, and monitor sends only when a mix is built. After that nothing does. Any feedback puts back what was turned up. A scene shows what it will change first.
 - A plugin that crashes or makes bad sound is switched off and its channel carries on.
 - The screen is served to this PC only. Phones have a separate way in (`Server::phones`): off by default, home network only, one mix per key, nothing else. Don't add to it without Glen's OK.
+- Claude Desktop may change the mix (Glen, 25/12/2026), only through `Mixer::claude` in `src/Claude.cpp`, where its limits are: with the sound on, 6 dB louder at most in 10 seconds, however it asks. It never gets sound on, output limits, the sound card, patching, phones, deleting or saving over a scene. Lock and Setup's switch stop it. Don't add to that without Glen's OK. Auto Mix Live's MCP is still read-only.
 - It never touches the Studio 192's own mixer or preamps.
 
 ## Layout
-`src/Engine` the sound (no files, no screen), `src/Mixer` everything around it (card, plugins, scenes, undo, saving), `src/Auto` soundcheck, monitors, knobs, phones and recording inside the mixer, `src/Soundcheck` + `src/Levels.h` the sums (no JUCE, no clock: test with made-up bands), `src/Tape` recording, `src/Plugins` finding VST3s in a separate copy of the program, `src/Server` the screen's way in, `src/Main` windows and options, `src/Pretend.h` made-up card and band, `web/` screen (no build step), `testplugins/` plugins that misbehave.
+`src/Engine` the sound (no files, no screen), `src/Mixer` everything around it (card, plugins, scenes, undo, saving), `src/Auto` soundcheck, monitors, knobs, phones and recording inside the mixer, `src/Soundcheck` + `src/Levels.h` the sums (no JUCE, no clock: test with made-up bands), `src/Tape` recording, `src/Mcp` Claude Desktop's side (a second copy run with `--mcp`, JSON over stdio), `src/Claude` what it may do, `src/Plugins` finding VST3s in a separate copy of the program, `src/Server` the screen's way in, `src/Main` windows and options, `src/Pretend.h` made-up card and band, `web/` screen (no build step), `testplugins/` plugins that misbehave.
 
 ## Traps
 - `Engine::process` runs on the audio thread: no locks, waiting or allocating. Shape changes go through `Mixer::change`, which hands over a new `Graph`.

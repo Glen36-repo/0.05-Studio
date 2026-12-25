@@ -13,6 +13,7 @@ public:
     int inWindow() const { return windowed; }           // times the program's own window has shown the screen
     int phones (bool on);                               // the separate, limited way in for the band's phones. Returns its port
 private:
+    juce::var loudest (double secs);
     Mixer& mixer;
     httplib::Server http;
     std::thread thread;

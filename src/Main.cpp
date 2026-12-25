@@ -1,4 +1,5 @@
 #include "Server.h"
+#include "Mcp.h"
 #include <juce_gui_extra/juce_gui_extra.h>
 #if JUCE_WINDOWS
  #include <windows.h>
@@ -85,7 +86,7 @@ public:
     const String getApplicationName() override { return "0.05 Studio Mix Live"; }
     const String getApplicationVersion() override { return APP_VERSION; }
     // the plugin check runs as a second copy, and so does the pretend one
-    bool moreThanOneInstanceAllowed() override { const auto a = getCommandLineParameters(); return a.contains ("--scan-one") || a.contains ("--data"); }
+    bool moreThanOneInstanceAllowed() override { const auto a = getCommandLineParameters(); return a.contains ("--scan-one") || a.contains ("--data") || a.contains ("--mcp") || a.contains ("--claude-"); }
     void anotherInstanceStarted (const String&) override { if (window) window->toFront (true); }
 
     void initialise (const String&) override
@@ -106,6 +107,8 @@ public:
         const bool pretend = a.contains ("--pretend");
         const auto folder = after ("--data").isNotEmpty() ? File::getCurrentWorkingDirectory().getChildFile (after ("--data"))
                           : File::getSpecialLocation (settingsPlace).getChildFile (pretend ? "0.05 STUDIO MIX (pretend)" : "0.05 STUDIO MIX");
+        if (a.contains ("--claude-setup") || a.contains ("--claude-remove")) { setApplicationReturnValue (mcp::setUp (a.contains ("--claude-remove"))); quit(); return; }
+        if (a.contains ("--mcp")) { setApplicationReturnValue (mcp::run (folder, after ("--port").getIntValue())); quit(); return; }
         folder.createDirectory();
         juce::Process::setPriority (juce::Process::HighPriority);
         mixer = std::make_unique<Mixer> (folder, pretend, after ("--plugins"));

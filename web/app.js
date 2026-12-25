@@ -39,9 +39,9 @@ const send = async () => {
   }
   sending = false;
 };
-let fetching = null;
+let fetching = null, claudeSeen = -1;
 const refresh = () => fetching ??= (async () => {
-  try { S = await (await fetch('/api/state')).json(); draw(); } catch { /* the meter loop says so */ } finally { fetching = null; }
+  try { S = await (await fetch('/api/state')).json(); if (locked !== S.locked) locked = S.locked; if (claudeSeen >= 0 && S.claude.count !== claudeSeen) message = 'Claude ' + S.claude.said + '.'; claudeSeen = S.claude.count; draw(); } catch { /* the meter loop says so */ } finally { fetching = null; }
 })();
 const say = (t) => { message = t || ''; foot(); };
 
@@ -348,6 +348,7 @@ const drawSetup = () => {
     <div class="row"><span>${c.rate / 1000} kHz. Delay is what the card says. Test it to be sure.</span></div><div class="row"><span>Dropouts</span><b id="late" class="end"></b><button class="small" data-do="clearLate">Clear</button></div>` : ''}
     <span class="soft">Turn the Studio 192\u2019s own mixer down in Universal Control, or everyone hears everything twice.</span></section>
   <section class="panel col"><div class="row"><h2>Plugins</h2><b class="end">${p.found} found</b></div>${p.on ? `<span>Looking in ${esc(p.now)}, ${p.done} of ${p.total}. WaveShell holds all your Waves plugins and can take a few minutes.</span><button data-do="stopScan">Stop looking</button>` : `<span class="soft">VST3 plugins, FabFilter and Waves included.</span><div class="row"><button class="grow ${p.found ? '' : 'go'}" data-do="scan">Find plugins</button>${p.bad ? `<button data-do="bad">${p.bad} didn\u2019t open</button>` : ''}</div>`}</section>
+  <section class="panel col"><div class="row"><h2 class="grow">Claude can change the mix</h2><button class="switch" role="switch" aria-checked="${S.claude.may}" aria-label="Claude can change the mix" data-do="claude"></button></div><span class="soft">${S.claude.may ? 'From Claude Desktop on this PC. Louder goes up 6 dB at a time, Undo works, and only you can turn the sound on. Lock stops it too.' : 'Claude can look, but not change anything.'}${S.claude.said ? ' Last thing: it ' + esc(S.claude.said) + '.' : ''}</span></section>
   <span class="soft">Version ${esc(S.version)}</span></div></div>`;
 };
 
@@ -496,7 +497,8 @@ dialog.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) 
 const show = (v) => { document.activeElement?.blur(); view = v; if (v === 'Scenes') peek(); draw(); };
 const DO = {
   sound: () => act('sound', { on: !S.sound }), stop: () => act('stop'), undo: () => act('undo'), noted: () => act('noted'),
-  lock: () => { locked = !locked; draw(); say(locked ? 'Locked. STOP still works.' : ''); },
+  lock: async () => { await act('lock', { on: !locked }); say(locked ? 'Locked, for Claude too. STOP still works.' : ''); },
+  claude: () => act('claude', { on: !S.claude.may }),
   mutefx: () => { const on = !S.fx.every((s) => s.mute); post('/api/set', S.fx.map((s) => ({ at: s.id + '/mute', to: on ? 1 : 0 }))).then(refresh); },
   dry: () => { const on = !all().every((s) => s.dry || !s.plugins.length) || !all().some((s) => s.dry); post('/api/set', all().map((s) => ({ at: s.id + '/dry', to: on ? 1 : 0 }))).then(refresh); },
   tap: () => act('tap'), add: addPlugin, split: () => act('split', { id: rack, on: true, freq: false }), unsplit: () => act('split', { id: rack, on: false }), ab: () => act('ab', { id: rack }), phones: phonesDialog,

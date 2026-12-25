@@ -65,6 +65,17 @@ Server::Server (Mixer& m, int port, juce::File folder) : mixer (m)
         const var w = juce::JSON::parse (String::fromUTF8 (q.body.data(), (int) q.body.size()));
         json (r, w.isObject() ? onMessageThread ([this, w] { return mixer.act (w); }) : Mixer::fail ("Didn't understand that"));
     });
+    http.Post ("/api/claude", [this] (auto& q, auto& r)
+    {
+        const var w = juce::JSON::parse (String::fromUTF8 (q.body.data(), (int) q.body.size()));
+        if (w["tool"].toString() == "get_levels")        // the loudest of a few seconds, as one look could fall between notes
+        {
+            const double secs = w["with"].hasProperty ("seconds") ? juce::jlimit (1.0, 10.0, (double) w["with"]["seconds"]) : 3.0;
+            json (r, loudest (secs));
+            return;
+        }
+        json (r, w.isObject() ? onMessageThread ([this, w] { return mixer.claude (w); }) : Mixer::fail ("Didn't understand that"));
+    });
     http.Get ("/(.*)", [this, folder] (auto& q, auto& r)
     {
         String name = q.matches[1].str();
@@ -84,6 +95,46 @@ Server::Server (Mixer& m, int port, juce::File folder) : mixer (m)
     mixer.phones = [this] (bool on) { return phones (on); };
     for (int p = port; p < port + 20 && at == 0; ++p) if (http.bind_to_port ("127.0.0.1", p)) at = p;
     if (at != 0) thread = std::thread ([this] { http.listen_after_bind(); });
+}
+
+var Server::loudest (double secs)
+{
+    std::map<String, double> in, out;
+    var last;
+    for (int i = 0; i < (int) (secs * 20); ++i)
+    {
+        last = mixer.meters();
+        if (auto* o = last["strips"].getDynamicObject())
+            for (auto& [id, v] : o->getProperties())
+            {
+                const auto k = id.toString();
+                auto& a = in.try_emplace (k, -100.0).first->second; auto& b = out.try_emplace (k, -100.0).first->second;
+                a = juce::jmax (a, (double) v[0], (double) v[1]); b = juce::jmax (b, (double) v[2], (double) v[3]);
+            }
+        juce::Thread::sleep (50);
+    }
+    const auto s = mixer.state();
+    juce::Array<var> list;
+    for (auto* kind : { "inputs", "fx", "mixes", "main" })
+    {
+        const var v = s[kind];
+        juce::Array<var> some;
+        if (auto* a = v.getArray()) some = *a; else some.add (v);
+        for (auto& x : some)
+        {
+            const String id = x["id"];
+            auto* o = new juce::DynamicObject();
+            o->setProperty ("name", x["name"]); o->setProperty ("what", String (kind) == "mixes" ? "monitor speaker" : String (kind) == "inputs" ? "channel" : String (kind) == "fx" ? "FX return" : "main");
+            o->setProperty ("in_dbfs", in[id]); o->setProperty ("after_plugins_dbfs", out[id]);
+            if (const auto off = last["off"][juce::Identifier (id)]; ! off.isVoid()) o->setProperty ("db_from_target", off);
+            list.add (var (o));
+        }
+    }
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("listened_seconds", secs); o->setProperty ("sound_is_on", last["sound"]); o->setProperty ("levels", list); o->setProperty ("load_percent", last["load"]); o->setProperty ("dropouts", last["late"]);
+    auto* a = new juce::DynamicObject();
+    a->setProperty ("ok", true); a->setProperty ("answer", var (o));
+    return var (a);
 }
 
 Server::~Server() { mixer.phones = nullptr; phones (false); http.stop(); if (thread.joinable()) thread.join(); }

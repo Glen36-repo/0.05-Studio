@@ -1,0 +1,153 @@
+#include "Mcp.h"
+#include "Json.h"
+#include <httplib.h>
+#include <iostream>
+#if JUCE_WINDOWS
+ #include <fcntl.h>
+ #include <io.h>
+#endif
+using juce::String; using juce::var; using juce::File;
+using namespace json;
+
+namespace
+{
+constexpr auto serverName = "0.05-studio-mix";
+
+struct Tool { const char* name; const char* about; const char* takes; bool looks; };
+
+// What each takes is a JSON schema's properties. A name ending in * has to be given.
+const Tool tools[] {
+    { "get_mix", "The whole mix now: every channel, FX return and Main with fader (dB, -100 is off), pan (-1 left to 1 right), mute, FX sends, target, its plugins (with their ids) and the delay they add. Also groups, scenes, whether the sound is on, and whether changes are allowed.", "", true },
+    { "get_levels", "Listens for a few seconds and gives the loudest each channel, monitor and Main got, in dBFS, how far each part sits from its target, processor load and dropouts. The only way to know what's playing: you can't hear it.", R"~("seconds": {"type": "number", "description": "1 to 10. 3 if left out"})~", true },
+    { "get_monitors", "What each person hears in their own speaker: every send in dB, which channels are their own, and the Auto recipe.", "", true },
+    { "get_plugin_settings", "One plugin's own settings: name, what it shows (like -3.0 dB) and the value from 0 to 1. Some plugins have hundreds, so search for the ones you need.", R"~("plugin*": {"type": "string", "description": "Its id from get_mix"}, "search": {"type": "string", "description": "Words in the setting's name, like: band 1"}, "from": {"type": "integer", "description": "Skip this many, to see more"})~", true },
+    { "find_plugins", "Plugins installed on this PC that could be added.", R"~("search": {"type": "string", "description": "Words in the name, maker or kind"})~", true },
+    { "preview_scene", "What switching to a scene would change, without changing it.", R"~("scene*": {"type": "string"})~", true },
+    { "analyse", "What the last few minutes of playing say about the balance: each part against its target, singers against each other, guitars against each other. Needs 15 seconds of the band.", "", true },
+
+    { "set_mix", "Move faders, pans, mutes and sends. With the sound on, anything louder goes up 6 dB at most every 10 seconds, and a channel that's off comes in at -20 or below. Make small moves, then look at the levels or ask how it sounds.",
+      R"~("changes*": {"type": "array", "items": {"type": "object", "required": ["channel", "control", "to"], "properties": {"channel": {"type": "string", "description": "A channel, FX return, MAIN, or a group: Vocals, Guitars, FX. For speaker, whose monitor it is"}, "control": {"type": "string", "description": "fader, pan, mute, trim, the name of an FX return (how much goes to it), monitor (how much of it is in someone's speaker), or speaker or speaker mute (one person's whole monitor)"}, "monitor": {"type": "string", "description": "Whose speaker, when control is monitor"}, "to": {"description": "dB for levels (-100 is off), -1 to 1 for pan, true or false for mute"}}}})~", false },
+    { "set_plugin_settings", "Change a plugin's own settings. Give each as it shows (like \"-3 dB\" or \"250 Hz\") or as a value from 0 to 1. The answer says what each became: check it, as some plugins read text differently.",
+      R"~("plugin*": {"type": "string", "description": "Its id from get_mix"}, "settings*": {"type": "array", "items": {"type": "object", "required": ["name", "to"], "properties": {"name": {"type": "string", "description": "Exactly as get_plugin_settings gives it"}, "to": {"description": "Text as the plugin shows it, or a number from 0 to 1"}}}})~", false },
+    { "switch_plugin", "Turn a plugin on or off, or take it out of its chain.", R"~("plugin*": {"type": "string", "description": "Its id from get_mix"}, "to*": {"type": "string", "enum": ["on", "off", "remove"]})~", false },
+    { "add_plugin", "Add an installed plugin to the end of a channel's chain. One that adds delay goes in switched off, and the answer says how much.", R"~("channel*": {"type": "string", "description": "A channel, FX return, MAIN or a monitor mix"}, "plugin*": {"type": "string", "description": "Its name from find_plugins"}, "monitor": {"type": "boolean", "description": "true when you mean the monitor mix of that name, not the channel"})~", false },
+    { "set_big_knob", "Turn one of a channel's big knobs. Each moves several plugin settings that Glen has tied to it.", R"~("channel*": {"type": "string"}, "knob*": {"type": "string", "description": "Its name from get_mix"}, "to*": {"type": "number", "description": "0 to 1"})~", false },
+    { "set_target", "How loud a part should sit against the whole band without vocals, in dB. AUTO uses it at the next soundcheck. No fader moves.", R"~("channel*": {"type": "string"}, "to*": {"type": "number"})~", false },
+    { "set_monitor_recipe", "Change one person's Auto recipe, in dB against the others. Nothing moves until their mix is built.", R"~("monitor*": {"type": "string"}, "part*": {"type": "string", "enum": ["me", "mine", "singers", "guitars", "low"], "description": "me: their own voice or instrument. mine: their instrument when they also sing. low: drums and bass"}, "to*": {"type": "number"})~", false },
+    { "build_monitor_mix", "Build someone's monitor mix from their recipe and what's been heard lately. It replaces the sends they have now.", R"~("monitor*": {"type": "string"})~", false },
+    { "switch_scene", "Switch to a saved scene. Look at preview_scene first.", R"~("scene*": {"type": "string"})~", false },
+    { "save_scene", "Save the mix as it is now as a new scene. It can't save over one: Glen does that on the screen.", R"~("name*": {"type": "string"})~", false },
+    { "soundcheck", "Start or stop the AUTO soundcheck. The band has to be playing. It moves faders 6 dB at most, then locks.", R"~("to*": {"type": "string", "enum": ["start", "stop"]}, "step_by_step": {"type": "boolean"}, "monitors": {"type": "boolean", "description": "Build the monitor mixes too. true if left out"})~", false },
+    { "record", "Start or stop recording every input.", R"~("to*": {"type": "string", "enum": ["start", "stop"]}, "name": {"type": "string"})~", false },
+    { "undo", "Undo the last change to the mix, whoever made it.", "", false },
+    { "stop_sound", "Turn all the sound off now. Only Glen can turn it back on.", "", false },
+};
+
+constexpr auto about = "The rehearsal mixer for the band 0.05 (The Point 0 Five), open on this PC. Glen runs it and plays bass. Stew, Chris and Jamie sing, Jamie and Chris play guitar, Callen (CAL) drums. "
+    "Everyone listens on monitor speakers in the same room as the mics, so turning things up can cause feedback: change little by little. You can't hear anything: use get_levels, and ask how it sounds. "
+    "Tell Glen what you changed in plain words. Undo works on all of it. The sound can only be turned on by him.";
+
+var schema (const Tool& t)
+{
+    auto p = juce::JSON::parse ("{" + String (t.takes) + "}");
+    auto props = obj ({});
+    juce::Array<var> must;
+    if (auto* o = p.getDynamicObject())
+        for (auto& [k, v] : o->getProperties()) { const auto n = k.toString(); put (props, n.trimCharactersAtEnd ("*"), v); if (n.endsWithChar ('*')) must.add (n.dropLastCharacters (1)); }
+    return obj ({ { "type", "object" }, { "properties", props }, { "required", must } });
+}
+
+var error (const var& id, int code, const String& why) { return obj ({ { "jsonrpc", "2.0" }, { "id", id }, { "error", obj ({ { "code", code }, { "message", why } }) } }); }
+}
+
+var mcp::answer (const var& q, const std::function<var (const var&)>& ask)
+{
+    if (! q.isObject() || q["jsonrpc"].toString() != "2.0") return error ({}, -32600, "Not a request");
+    const var id = q["id"], params = q["params"];
+    const String method = q["method"];
+    if (! q.hasProperty ("id")) return {};               // a notice, nothing to answer
+    auto result = [&] (const var& r) { return obj ({ { "jsonrpc", "2.0" }, { "id", id }, { "result", r } }); };
+
+    if (method == "ping") return result (obj ({}));
+    if (method == "initialize")
+    {
+        const String wants = params["protocolVersion"];
+        const bool known = juce::StringArray { "2024-11-05", "2025-03-26", "2025-06-18" }.contains (wants);
+        return result (obj ({ { "protocolVersion", known ? wants : String ("2025-06-18") }, { "capabilities", obj ({ { "tools", obj ({}) } }) },
+                              { "serverInfo", obj ({ { "name", serverName }, { "title", "0.05 Studio Mix Live" }, { "version", APP_VERSION } }) }, { "instructions", about } }));
+    }
+    if (method == "tools/list")
+    {
+        juce::Array<var> list;
+        for (auto& t : tools)
+            list.add (obj ({ { "name", t.name }, { "description", t.about }, { "inputSchema", schema (t) }, { "annotations", obj ({ { "readOnlyHint", t.looks }, { "destructiveHint", false }, { "openWorldHint", false } }) } }));
+        return result (obj ({ { "tools", list } }));
+    }
+    if (method == "tools/call")
+    {
+        const String name = params["name"];
+        if (std::none_of (std::begin (tools), std::end (tools), [&] (auto& t) { return name == t.name; })) return error (id, -32602, "No such tool: " + name);
+        const auto a = ask (obj ({ { "tool", name }, { "with", params["arguments"].isObject() ? params["arguments"] : obj ({}) } }));
+        const bool ok = a["ok"];
+        const auto text = ok ? juce::JSON::toString (a["answer"], true) : a["error"].toString();
+        return result (obj ({ { "content", juce::Array<var> { obj ({ { "type", "text" }, { "text", text } }) } }, { "isError", ! ok } }));
+    }
+    return error (id, -32601, "Don't know " + method);
+}
+
+int mcp::run (const File& folder, int port)
+{
+   #if JUCE_WINDOWS
+    _setmode (_fileno (stdin), _O_BINARY);
+    _setmode (_fileno (stdout), _O_BINARY);
+   #endif
+    auto ask = [&] (const var& what) -> var
+    {
+        const int at = port > 0 ? port : juce::jmax (1, folder.getChildFile ("port.txt").loadFileAsString().getIntValue());
+        httplib::Client http ("127.0.0.1", at);
+        http.set_connection_timeout (3);
+        http.set_read_timeout (150);
+        const auto r = http.Post ("/api/claude", httplib::Headers { { "X-Studio", "1" } }, juce::JSON::toString (what, true).toStdString(), "application/json");
+        if (! r || r->status != 200) return obj ({ { "ok", false }, { "error", "0.05 Studio Mix Live isn't open on this PC. Ask Glen to open it." } });
+        return juce::JSON::parse (String::fromUTF8 (r->body.data(), (int) r->body.size()));
+    };
+    for (std::string line; std::getline (std::cin, line);)
+    {
+        const auto text = String::fromUTF8 (line.data(), (int) line.size()).trim();
+        if (text.isEmpty()) continue;
+        var q;
+        const auto bad = juce::JSON::parse (text, q);
+        const auto a = bad.failed() ? error ({}, -32700, "Couldn't read that") : answer (q, ask);
+        if (! a.isVoid()) std::cout << juce::JSON::toString (a, true).toStdString() << '\n' << std::flush;
+    }
+    return 0;
+}
+
+int mcp::setUp (bool remove)
+{
+    // the standard Claude app, and the Microsoft Store one
+    juce::Array<File> found;
+    const auto standard = File::getSpecialLocation (File::userApplicationDataDirectory).getChildFile ("Claude/claude_desktop_config.json");
+    if (standard.existsAsFile()) found.add (standard);
+   #if JUCE_WINDOWS
+    for (auto& d : File::getSpecialLocation (File::windowsLocalAppData).getChildFile ("Packages").findChildFiles (File::findDirectories, false, "Claude_*"))
+        if (const auto f = d.getChildFile ("LocalCache/Roaming/Claude/claude_desktop_config.json"); f.existsAsFile()) found.add (f);
+   #endif
+    if (found.isEmpty() && standard.getParentDirectory().isDirectory()) found.add (standard);
+
+    int bad = 0;
+    for (auto& f : found)
+    {
+        const auto text = f.loadFileAsString().trim();
+        var all = obj ({});
+        if (text.isNotEmpty() && (juce::JSON::parse (text, all).failed() || ! all.isObject())) { bad = 1; continue; }       // not something we understand, so leave it
+        auto servers = all["mcpServers"];
+        if (servers.isVoid()) { servers = obj ({}); put (all, "mcpServers", servers); }
+        if (! servers.isObject()) { bad = 1; continue; }
+        if (remove) { if (! servers.hasProperty (serverName)) continue; servers.getDynamicObject()->removeProperty (serverName); }
+        else put (servers, serverName, obj ({ { "command", File::getSpecialLocation (File::currentExecutableFile).getFullPathName() }, { "args", juce::Array<var> { "--mcp" } } }));
+        if (f.existsAsFile() && ! f.copyFileTo (f.getSiblingFile (f.getFileName() + ".bak"))) { bad = 1; continue; }
+        if (! f.replaceWithText (juce::JSON::toString (all), false, false, "\n")) bad = 1;
+    }
+    return bad;
+}

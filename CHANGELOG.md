@@ -1,5 +1,9 @@
 # Changes
 
+## 0.3.0
+- **Claude Desktop can see and change the mix**: faders, pans, mutes, sends, monitor mixes, scenes, targets, AUTO, recording, and plugins with their own settings. With the sound on, anything louder goes up 6 dB at most every 10 seconds. It can stop the sound but not start it, and can't reach output limits, the sound card, patching or phones. Everything it does shows on screen and works with Undo.
+- Setup has a look only switch, and Lock stops Claude too.
+
 ## 0.2.1
 - Bring to front works, from the mixer's window or a browser. Windows was refusing it after a click.
 - The installer adds Microsoft's WebView2 if the PC doesn't have it. Without it the program's window was an empty box and the mixer only opened in a browser. The window now says so if it can't show the mixer.

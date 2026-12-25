@@ -19,10 +19,11 @@ public:
     juce::var state();
     juce::var meters();
     juce::var pluginList() const { return plugins.toVar(); }
-    juce::String set (const juce::var& changes);         // [{at: "ch1/fader", to: -6}], returns what went wrong, or nothing
+    juce::String set (const juce::var& changes, float glide = 0.03f);         // [{at: "ch1/fader", to: -6}], returns what went wrong, or nothing
     juce::var act (const juce::var& what);               // {do: "addPlugin", ...}, message thread. {ok, error, ...}
     bool soundIsOn() const { return engine.sound.get() > 0.5f; }
     void saveNow();
+    juce::var claude (const juce::var& request);         // {tool, with}, message thread (Claude.cpp). {ok, answer} or {ok, error}
 
     // a phone sees and changes one monitor mix, the one its key belongs to
     juce::var phone (const juce::String& key);
@@ -129,6 +130,11 @@ private:
     double guardLeft = 0;
     std::map<int, double> fullFor;
     int phonePort = 0;
+    void tell (const juce::String& did);                 // shows Glen what Claude just did
+    bool claudeMay = true, locked = false;
+    juce::String claudeSaid;
+    int claudeCount = 0;
+    std::map<juce::String, std::pair<float, juce::uint32>> claudeRise;   // where each level was when it last started going up
     std::atomic<int> rev { 1 };
     std::atomic<bool> dirty { false };
     std::atomic<double> cardIn { 0 }, cardOut { 0 };     // ms, what the sound card says
