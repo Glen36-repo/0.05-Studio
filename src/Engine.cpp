@@ -291,22 +291,28 @@ bool Engine::nextFrame (LevelFrame& f)
     return true;
 }
 
-void Engine::toOutput (Strip& s, float* const* out, int numOut, int off, int n, bool mono)
+// Holds a buffer under a ceiling: down at once, back up over about 0.15 s. Returns the most it turned down.
+static float holdUnder (AudioBuffer<float>& buf, int chans, int n, float ceil, double rate, float& g)
 {
-    const auto lim = s.ceiling.step (n / sampleRate);
-    const float ceil = dbGain (lim.to), back = 1.0f - std::exp (-1.0f / (0.15f * (float) sampleRate));
-    const int chans = mono ? 1 : 2, first = s.out;
-    float g = s.limit, least = 1.0f;
+    const float back = 1.0f - std::exp (-1.0f / (0.15f * (float) rate));
+    float least = 1.0f;
     for (int i = 0; i < n; ++i)
     {
         float p = 0;
-        for (int c = 0; c < chans; ++c) p = juce::jmax (p, std::abs (s.buf.getSample (c, i)));
+        for (int c = 0; c < chans; ++c) p = juce::jmax (p, std::abs (buf.getSample (c, i)));
         const float want = p > ceil ? ceil / p : 1.0f;
         g = want < g ? want : juce::jmin (want, g + (1.0f - g) * back);
         least = juce::jmin (least, g);
-        for (int c = 0; c < chans; ++c) s.buf.getWritePointer (c)[i] *= g;
+        for (int c = 0; c < chans; ++c) buf.getWritePointer (c)[i] *= g;
     }
-    s.limit = g;
+    return least;
+}
+
+void Engine::toOutput (Strip& s, float* const* out, int numOut, int off, int n, bool mono)
+{
+    const auto lim = s.ceiling.step (n / sampleRate);
+    const int chans = mono ? 1 : 2, first = s.out;
+    const float least = holdUnder (s.buf, chans, n, dbGain (lim.to), sampleRate, s.limit);
     s.limiting = juce::jmin (least, s.limiting + (1.0f - s.limiting) * 0.1f);
     for (int c = 0; c < chans; ++c)
     {
@@ -431,9 +437,13 @@ void Engine::chunk (const float* const* in, int numIn, float* const* out, int nu
         toOutput (s, out, numOut, off, n, ! isMain);
     }
 
+    // Solo is heard before the faders, so it gets Main's limit too.
     if (const int o = soloOut; o >= 0)
+    {
+        holdUnder (soloBus, 2, n, dbGain (g.main.strip->ceiling.get()), sampleRate, soloLimit);
         for (int c = 0; c < 2; ++c)
             if (o + c < numOut && out[o + c] != nullptr) addRamp (out[o + c] + off, soloBus.getReadPointer (c), n, soundRamp.from, soundRamp.to);
+    }
 
     // A quiet tone to find which speaker is on which output. Plays for 2 s, fading in and out.
     if (const int t = tone.exchange (-1); t != -1) { toneOut = t; toneLeft = t >= 0 ? (int) (2 * sampleRate) : 0; }

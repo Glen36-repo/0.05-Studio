@@ -25,7 +25,7 @@ const Tool tools[] {
     { "preview_scene", "What switching to a scene would change, without changing it.", R"~("scene*": {"type": "string"})~", true },
     { "analyse", "What the last few minutes of playing say about the balance: each part against its target, singers against each other, guitars against each other. Needs 15 seconds of the band.", "", true },
 
-    { "set_mix", "Move faders, pans, mutes and sends. With the sound on, anything louder goes up 6 dB at most every 10 seconds, and a channel that's off comes in at -20 or below. Make small moves, then look at the levels or ask how it sounds.",
+    { "set_mix", "Move faders, pans, mutes and sends. With the sound on, anything louder goes up 6 dB at most in 10 seconds (a channel, its group and Main share that), a channel that's off comes in at -20 or below, and an unmute fades in over 4 seconds. Make small moves, then look at the levels or ask how it sounds.",
       R"~("changes*": {"type": "array", "items": {"type": "object", "required": ["channel", "control", "to"], "properties": {"channel": {"type": "string", "description": "A channel, FX return, MAIN, or a group: Vocals, Guitars, FX. For speaker, whose monitor it is"}, "control": {"type": "string", "description": "fader, pan, mute, trim, the name of an FX return (how much goes to it), monitor (how much of it is in someone's speaker), or speaker or speaker mute (one person's whole monitor)"}, "monitor": {"type": "string", "description": "Whose speaker, when control is monitor"}, "to": {"description": "dB for levels (-100 is off), -1 to 1 for pan, true or false for mute"}}}})~", false },
     { "set_plugin_settings", "Change a plugin's own settings. Give each as it shows (like \"-3 dB\" or \"250 Hz\") or as a value from 0 to 1. The answer says what each became: check it, as some plugins read text differently.",
       R"~("plugin*": {"type": "string", "description": "Its id from get_mix"}, "settings*": {"type": "array", "items": {"type": "object", "required": ["name", "to"], "properties": {"name": {"type": "string", "description": "Exactly as get_plugin_settings gives it"}, "to": {"description": "Text as the plugin shows it, or a number from 0 to 1"}}}})~", false },
@@ -35,11 +35,11 @@ const Tool tools[] {
     { "set_target", "How loud a part should sit against the whole band without vocals, in dB. AUTO uses it at the next soundcheck. No fader moves.", R"~("channel*": {"type": "string"}, "to*": {"type": "number"})~", false },
     { "set_monitor_recipe", "Change one person's Auto recipe, in dB against the others. Nothing moves until their mix is built.", R"~("monitor*": {"type": "string"}, "part*": {"type": "string", "enum": ["me", "mine", "singers", "guitars", "low"], "description": "me: their own voice or instrument. mine: their instrument when they also sing. low: drums and bass"}, "to*": {"type": "number"})~", false },
     { "build_monitor_mix", "Build someone's monitor mix from their recipe and what's been heard lately. It replaces the sends they have now.", R"~("monitor*": {"type": "string"})~", false },
-    { "switch_scene", "Switch to a saved scene. Look at preview_scene first.", R"~("scene*": {"type": "string"})~", false },
+    { "switch_scene", "Switch to a saved scene. Look at preview_scene first. With the sound on, anything that comes up a long way fades up over a few seconds.", R"~("scene*": {"type": "string"})~", false },
     { "save_scene", "Save the mix as it is now as a new scene. It can't save over one: Glen does that on the screen.", R"~("name*": {"type": "string"})~", false },
     { "soundcheck", "Start or stop the AUTO soundcheck. The band has to be playing. It moves faders 6 dB at most, then locks.", R"~("to*": {"type": "string", "enum": ["start", "stop"]}, "step_by_step": {"type": "boolean"}, "monitors": {"type": "boolean", "description": "Build the monitor mixes too. true if left out"})~", false },
     { "record", "Start or stop recording every input.", R"~("to*": {"type": "string", "enum": ["start", "stop"]}, "name": {"type": "string"})~", false },
-    { "undo", "Undo the last change to the mix, whoever made it.", "", false },
+    { "undo", "Undo the last change to the mix, whoever made it. With the sound on, anything that comes back up a long way fades up over a few seconds.", "", false },
     { "stop_sound", "Turn all the sound off now. Only Glen can turn it back on.", "", false },
 };
 

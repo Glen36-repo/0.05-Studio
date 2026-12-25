@@ -84,13 +84,20 @@ vector<Soundcheck::Move> Soundcheck::frame (double at, const vector<float>& lev,
         for (float x : p.second) sum += power (x);
         p.jumpFor = p.vocal() && p.set && toDb (sum / (double) p.second.size()) > p.top + jumpDb ? p.jumpFor + dt : 0;
         if (p.fullFor < fullSecs && p.jumpFor < jumpSecs) continue;
-        stop (p.name + " suddenly got very loud. Feedback? Whatever was turned up on it is back down.");
-        if (p.offset <= 0) return {};
-        p.offset = p.goal = 0;
-        return { { p.id, p.fader, true } };
+        return feedback (p.id);
     }
     if (t - thought >= 0.5) { thought = t; think(); }
     return ++ticks % 2 == 0 ? glide (2 * dt) : vector<Move>();
+}
+
+vector<Soundcheck::Move> Soundcheck::feedback (const string& id)
+{
+    if (state != running) return {};
+    const auto* p = find (id);
+    stop ((p ? p->name : string ("Something")) + " suddenly got very loud. Feedback? Everything that was turned up is back down.");
+    vector<Move> back;
+    for (auto& q : parts) if (q.offset > 0) { q.offset = q.goal = 0; back.push_back ({ q.id, q.fader, true }); }
+    return back;
 }
 
 void Soundcheck::measure (Part& p, double secs)
@@ -439,7 +446,7 @@ vector<std::pair<string, float>> monitorMix (const vector<Source>& src, const Re
     // What each source should be in the speaker, against the others. Two of a kind share it, so three singers aren't three times as loud.
     std::array<int, 128> of {};
     bool voice = false;
-    for (auto& s : src) if (s.level) { if (! s.mine) ++of[(size_t) s.kind]; else if (s.kind == 'v') voice = true; }
+    for (auto& s : src) if (s.level) { if (! s.mine) ++of[(size_t) s.kind & 127]; else if (s.kind == 'v') voice = true; }
     vector<std::pair<string, float>> out;
     vector<float> want;
     double total = 0;
@@ -448,7 +455,7 @@ vector<std::pair<string, float>> monitorMix (const vector<Source>& src, const Re
         if (! s.level) continue;
         float w;
         if (s.mine) w = s.kind == 'v' || ! voice ? r.me : r.mine;
-        else w = (s.kind == 'v' ? r.singers : s.kind == 'g' ? r.guitars : r.low) - 5.0f * std::log10 ((float) of[(size_t) s.kind]);
+        else w = (s.kind == 'v' ? r.singers : s.kind == 'g' ? r.guitars : r.low) - 5.0f * std::log10 ((float) of[(size_t) s.kind & 127]);
         out.push_back ({ s.id, w - *s.level });
         total += power (w);
     }

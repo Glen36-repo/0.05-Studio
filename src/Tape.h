@@ -19,7 +19,7 @@ public:
     juce::String remove (const juce::String& take);
     void check();                                        // ends of files, a full disk. Call it now and then
     juce::var toVar();                                   // the list, only looked up again when it changes
-    juce::var progress() const;
+    juce::var progress();
     bool recording() const { return isRecording; }
     bool playing() const { return isPlaying; }
     juce::String problem;                                // why it stopped by itself
@@ -44,6 +44,7 @@ private:
     juce::int64 length = 0;
     double rate = 48000;
     juce::File now;
+    juce::CriticalSection meta;                          // the list and what's playing, which the screen's requests read
     juce::var info, list;
     juce::String playingId;
     int size = 0;

@@ -42,6 +42,7 @@ public:
     void touched (const std::string& id, float to);              // a hand on that fader
     std::string press (const std::string& button, const std::string& id = {}, int step = 0);   // returns what's wrong, or nothing
     void stop (const std::string& why) { state = stopped; reason = why; }
+    std::vector<Move> feedback (const std::string& id);          // that part is howling: stops, and every fader that was turned up goes back
 
     // The monitor mixes are built by whoever owns the sends, once this says so.
     bool monitorsDue() const { return state == running && monitors && ! built && monitorTurn(); }

@@ -1,5 +1,21 @@
 # Changes
 
+## 0.3.1
+Fixes from a read through all of it (26/12/2026).
+- **Claude, with the sound on**: 6 dB in 10 seconds now holds however it's asked. Before, waiting out the clock, or turning up a channel, its group and Main together, got round it. An unmute fades in over 4 seconds. Undo and a scene switch fade up over 10 seconds anything that rises a long way. Nothing is refused, and plugins and big knobs have no limit.
+- The solo output has a limit (Main's). It only had the hard stop at full scale.
+- Scenes remember monitor sends by whose mix it is. After a mix was removed, a scene put levels in the wrong speaker. Saved scenes are changed over when the program opens.
+- Undo after removing a channel or mix puts only that one back. It used to throw away anything added or moved since.
+- Feedback is also caught when a limit is holding it under full scale: much louder than a few seconds ago and dead steady for a second and a half. A soundcheck that stops for feedback puts back every fader it turned up, not just the one that howled. Not tried on real feedback yet.
+- "Check the real delay" times when the click first comes out, not its loudest point, so an echo or reverb no longer reads as delay.
+- Lock holds for every screen open on the mixer, not just the one that pressed it. Phones are left alone.
+- Switching a channel between mono and stereo doesn't click.
+- Closing the program can't hang for minutes when something was still being asked of it.
+- A plugin that keeps reporting changes no longer makes the mix save every second or two.
+- Scroll wheel: under -20 dB it's 2 dB a click and half a dB with Shift, and Shift is finer on the split sliders too.
+- Try again on a plugin that won't take sound in says so, where it used to crash. A damaged saved mix (an odd part letter, a chain or knob with bits missing) opens.
+- Says so if the screen's way in is already in use.
+
 ## 0.3.0
 - **Claude Desktop can see and change the mix**: faders, pans, mutes, sends, monitor mixes, scenes, targets, AUTO, recording, and plugins with their own settings. With the sound on, anything louder goes up 6 dB at most every 10 seconds. It can stop the sound but not start it, and can't reach output limits, the sound card, patching or phones. Everything it does shows on screen and works with Undo.
 - Setup has a look only switch, and Lock stops Claude too.

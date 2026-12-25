@@ -191,3 +191,37 @@ def test_adds_itself_to_claude_desktop_and_comes_out_again(tmp_path):
     assert run("--claude-remove") == 0 and json.loads(f.read_text()) == was
     f.write_text("{broken")
     assert run("--claude-setup") == 1 and f.read_text() == "{broken"
+
+
+def test_louder_cant_be_got_round(app, claude):  # noqa: F811
+    app.set(ch1__fader=-20, ch6__fader=-20, main__fader=-10, group__0=-6, ch7__fader=-3, ch7__mute=1)
+    app.ok("sound", on=True)
+    # a channel, its group and Main are one way to the speakers, so they share the 6 dB
+    a = claude.ok("set_mix", changes=moves(("STEW", "fader", 0), ("Vocals", "fader", 0), ("MAIN", "fader", 0)))
+    assert app.strip("ch1")["fader"] == -14 and app.state()["groups"][0]["level"] == -6 and app.strip("main")["fader"] == -10 and all("Held" in x for x in a)
+    # an unmute isn't refused, it fades in
+    a = claude.ok("set_mix", changes=moves(("DRUMS", "mute", False)))
+    assert not app.strip("ch7")["mute"] and "fading in" in a[0]
+    # down and back with Undo comes up as a fade, and says so
+    claude.ok("set_mix", changes=moves(("DRUMS", "fader", -60)))
+    assert "fading up" in claude.ok("undo") and app.strip("ch7")["fader"] == -3
+    # waiting out the clock: a small move, then the rest at the end of its ten seconds, then asking again just after
+    time.sleep(10.5)
+    claude.ok("set_mix", changes=moves(("BASS", "fader", -19.9)))
+    time.sleep(9)
+    claude.ok("set_mix", changes=moves(("BASS", "fader", 0)))
+    assert app.strip("ch6")["fader"] == pytest.approx(-14, abs=0.01)
+    time.sleep(1.5)
+    claude.ok("set_mix", changes=moves(("BASS", "fader", 0)))
+    assert app.strip("ch6")["fader"] < -13.5
+
+
+def test_a_scene_fades_up_what_rises_a_long_way(app, claude):  # noqa: F811
+    app.set(ch6__fader=0, main__fader=-10)
+    claude.ok("save_scene", name="Loud")
+    app.set(ch6__fader=-40)
+    app.ok("sound", on=True)
+    assert "fading up" in claude.ok("switch_scene", scene="Loud") and app.strip("ch6")["fader"] == 0
+    time.sleep(1.5)
+    early = max(app.meters()["strips"]["main"][2:4])
+    assert app.out("main", 2) > early + 6                    # still on its way up a second and a half in

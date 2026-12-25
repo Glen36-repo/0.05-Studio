@@ -35,6 +35,17 @@ void Mixer::takeFrames()
     {
         auto find = [&] (int num) { for (int i = 0; i < f.count; ++i) if (f.num[i] == num) return i; return -1; };
         const auto& inputs = engine.graph().inputs;
+        // as it came, before any averaging: a howl held by a limit is steadier than any player
+        int howling = -1;
+        std::erase_if (raw, [&] (auto& r) { return std::none_of (inputs.begin(), inputs.end(), [&] (auto& n) { return n.strip->num == r.first; }); });
+        for (auto& n : inputs)
+        {
+            auto& r = raw[n.strip->num];
+            const int i = find (n.strip->num);
+            r.push_back (i < 0 ? -120.0f : f.db[i]);
+            if (r.size() > 120) r.erase (r.begin(), r.begin() + 20);
+            if (howling < 0 && n.strip->mute.get() < 0.5f && levels::howl (r, 1 / juce::jmax (0.01, f.secs))) howling = n.strip->num;
+        }
         // Drums and plucked notes die away between hits, so instruments are measured over 0.4 s, the way broadcast loudness is.
         for (auto& n : inputs)
             if (const int i = find (n.strip->num); i >= 0 && n.strip->part != 'v')
@@ -76,7 +87,7 @@ void Mixer::takeFrames()
                 const int i = find (n.strip->num);
                 auto& full = fullFor[n.strip->num];
                 full = i >= 0 && f.peak[i] > -2 ? full + f.secs : 0;
-                if (full < 0.5) continue;
+                if (full < 0.5 && howling != n.strip->num) continue;
                 float lo, hi;
                 for (auto& [at, v] : guard) if (auto* p = param (at, lo, hi)) p->set (juce::jmin (p->get(), v), 0.03f);
                 guardLeft = 0;
@@ -97,7 +108,9 @@ void Mixer::takeFrames()
         }
         static double clock = 0;
         clock += f.secs;
-        const auto moves = check->frame (clock, lev, peak);
+        auto moves = check->frame (clock, lev, peak);
+        if (howling >= 0 && check->state == Soundcheck::running)
+            for (size_t k = 0; k < checkNums.size(); ++k) if (checkNums[k] == howling && ! check->parts[k].skipped) moves = check->feedback (check->parts[k].id);
         for (auto& m : moves) if (auto s = strip (m.id)) s->fader.set (juce::jlimit (offDb, topDb, m.to), m.now ? 0.03f : 0.12f);
         if (! moves.empty()) dirty = true;                // the screen gets these with the meters
         if (check->monitorsDue())
@@ -279,6 +292,7 @@ var Mixer::knobsVar (const Strip& s)
     for (int i = 0; i < 8; ++i)
     {
         auto o = nth (k, i).isObject() ? nth (k, i).clone() : obj ({ { "name", "" }, { "targets", emptyList() } });
+        if (! o["targets"].isArray()) put (o, "targets", emptyList());
         put (o, "value", std::round (s.knob[i].get() * 1000) / 1000);
         a.add (o);
     }

@@ -255,7 +255,7 @@ void Mixer::timerCallback()
                 else closeWindow (s->id);
                 ++rev; dirty = true;
             }
-            if (s->working() && s->stale && ! dirty) dirty = true;
+            if (s->working() && s->stale && ! dirty && now - lastSettingsSave > 15000) { dirty = true; lastSettingsSave = now; }
         }
     // some plugins don't say when a setting changes, so look again while their window is open
     if (! windows.empty() && now - lastWindowSave > 20000) { lastWindowSave = now; for (auto& [id, w] : windows) if (auto s = slot (id)) s->stale = true; }
@@ -325,7 +325,7 @@ String Mixer::set (const var& changes, float glide)
         float lo, hi;
         const String at = c["at"];
         auto* p = param (at, lo, hi);
-        p->set (juce::jlimit (lo, hi, (float) (double) c["to"]), glide);
+        p->set (juce::jlimit (lo, hi, (float) (double) c["to"]), c.hasProperty ("glide") ? juce::jlimit (0.001f, 10.0f, (float) (double) c["glide"]) : glide);
         if (check && at.endsWith ("/fader")) check->touched (at.upToFirstOccurrenceOf ("/", false, false).toStdString(), p->get());
     }
     if (key.contains ("/knob/") && ! knobsWaiting.exchange (true)) juce::MessageManager::callAsync ([this] { applyKnobs(); });
@@ -452,8 +452,7 @@ double Mixer::measure (const SlotPtr& s, const Strip& strip)
     auto copy = makeSlot (s->desc, strip, &state, error);
     if (copy == nullptr || copy->inst == nullptr) return -1;
     const int block = engine.block(), rate = (int) engine.rate();
-    int best = -1, at = 0;
-    float top = 1e-4f;
+    std::vector<float> heard;
     juce::MidiBuffer midi;
     const int settle = rate / 2 / block;
     for (int b = 0; b < settle + rate / 2 / block; ++b)
@@ -461,22 +460,30 @@ double Mixer::measure (const SlotPtr& s, const Strip& strip)
         copy->work.clear();
         if (b == settle) for (int c = 0; c < copy->inst->getMainBusNumInputChannels(); ++c) copy->work.setSample (c, 0, 0.25f);
         copy->inst->processBlock (copy->work, midi);
-        if (b >= settle) for (int i = 0; i < block; ++i, ++at) if (const float v = std::abs (copy->work.getSample (0, i)); v > top) { top = v; best = at; }
+        if (b >= settle) for (int i = 0; i < block; ++i) heard.push_back (std::abs (copy->work.getSample (0, i)));
     }
+    // Where the click first comes out, not where it's loudest: an echo or a reverb's tail isn't delay.
+    // Over a tenth of a second is an effect doing its job, so that isn't counted either.
+    const float top = heard.empty() ? 0.0f : *std::max_element (heard.begin(), heard.end());
+    int best = -1;
+    if (top > 1e-4f) for (size_t i = 0; i < heard.size() && best < 0; ++i) if (heard[i] >= top * 0.25f) best = (int) i;
+    if (best > rate / 10) best = -1;
     s->measured = best;
     ++rev; dirty = true;
     return best;
 }
 
-void Mixer::reviveSlot (const SlotPtr& s, const Strip& strip)
+String Mixer::reviveSlot (const SlotPtr& s, const Strip& strip)
 {
     const auto state = s->keptState;
     String error;
     const auto desc = plugins.find (s->desc.createIdentifierString());
     auto fresh = makeSlot (desc ? *desc : s->desc, strip, &state, error);
+    if (fresh == nullptr) return error.isEmpty() ? s->desc.name + " didn't open" : error;
     fresh->on.start (s->on.get());
     closeWindow (s->id);
     change ({ strip.id }, [&] (Graph& g) { for (auto* n : g.all()) for (auto& x : n->chain) if (x == s) { x = fresh; } });
+    return {};
 }
 
 //================================================================ to and from the file
@@ -581,7 +588,7 @@ Mixer::StripPtr Mixer::stripFrom (const var& v, Strip::Kind kind, const String& 
     auto s = std::make_shared<Strip> (kind, id, v["name"].toString());
     auto num = [] (const var& x, float lo, float hi, float d) { const double y = x; return x.isVoid() || ! std::isfinite (y) ? d : juce::jlimit (lo, hi, (float) y); };
     const auto part = v["part"].toString();
-    s->part = part.isEmpty() ? 'o' : (char) part[0];
+    s->part = part.isNotEmpty() && String ("vgbdfo").containsChar (part[0]) ? (char) part[0] : 'o';
     s->in = (int) v.getProperty ("in", -1); s->out = (int) v.getProperty ("out", -1);
     if (kind == Strip::input) s->stereo = (bool) v["stereo"];
     s->trim.start (num (v["trim"], -20, 20, 0)); s->fader.start (num (v["fader"], offDb, topDb, offDb)); s->pan.start (num (v["pan"], -1, 1, 0));
@@ -608,8 +615,23 @@ bool Mixer::load (const var& v)
     engine.soloOut = (int) v.getProperty ("soloOut", -1);
     engine.bpm = juce::jlimit (40.0, 240.0, (double) v.getProperty ("bpm", 120.0));
     const juce::ScopedLock l (lock);
-    if (v["scenes"].isArray()) scenes = v["scenes"];
-    if (v["chains"].isArray()) chains = v["chains"];
+    if (v["scenes"].isArray())
+    {
+        scenes = v["scenes"];
+        scenes.getArray()->removeIf ([] (const var& s) { return ! s.isObject(); });
+        // Scenes used to keep monitor sends by place in the list of mixes, which went wrong once a mix was removed.
+        for (auto& s : *scenes.getArray())
+            if (auto* vals = s["values"].getDynamicObject())
+                for (auto& p : vals->getProperties())
+                    if (p.value.isObject() && p.value["sends"].isArray() && ! p.value["sendsBy"].isObject())
+                    {
+                        auto by = obj ({});
+                        for (size_t i = 0; i < g.mixes.size(); ++i) if (const auto x = nth (p.value["sends"], (int) i); ! x.isVoid()) put (by, g.mixes[i].strip->id, x);
+                        put (p.value, "sendsBy", by);
+                        p.value.getDynamicObject()->removeProperty ("sends");
+                    }
+    }
+    if (v["chains"].isArray()) { chains = v["chains"]; chains.getArray()->removeIf ([] (const var& c) { return ! c["plugins"].isArray(); }); }
     sceneNow = v["sceneNow"]; cardWant = v["card"];
     claudeMay = (bool) v.getProperty ("claude", true);
     if (v["targets"].isObject()) targets = v["targets"];
@@ -660,14 +682,14 @@ var Mixer::state()
     for (auto& n : g.fx) fx.add (stripVar (n, false));
     for (auto& n : g.mixes) mix.add (stripVar (n, false));
     for (int i = 0; i < numGroups; ++i) groups.add (obj ({ { "name", groupNames[i] }, { "level", tidyDb (engine.group[i].get()) } }));
-    for (auto& s : *scenes.getArray()) sc.add (obj ({ { "id", s["id"] }, { "name", s["name"] }, { "when", s["when"] }, { "ticks", s["ticks"] }, { "glide", s["glide"] } }));
+    for (auto& s : *scenes.getArray()) sc.add (obj ({ { "id", s["id"] }, { "name", s["name"] }, { "when", s["when"] }, { "ticks", s["ticks"].clone() }, { "glide", s["glide"] } }));
     for (auto& c : *chains.getArray()) { Array<var> names; for (auto& p : *c["plugins"].getArray()) if (auto x = juce::parseXML (p["plugin"].toString())) names.add (x->getStringAttribute ("name")); ch.add (obj ({ { "name", c["name"] }, { "plugins", names } })); }
     auto c = cardNow.clone();
     put (c, "problem", cardProblem); put (c, "stopped", cardLost.load()); put (c, "want", cardWant["name"]);
     return obj ({ { "rev", rev.load() }, { "version", APP_VERSION }, { "pretend", pretend }, { "sound", soundIsOn() }, { "inputs", in }, { "fx", fx }, { "mixes", mix }, { "main", stripVar (g.main, false) },
                   { "groups", groups }, { "scenes", sc }, { "sceneNow", sceneNow }, { "chains", ch }, { "card", c }, { "plugins", plugins.progress() }, { "bpm", engine.bpm.load() },
                   { "soloOut", engine.soloOut.load() }, { "undo", undos.empty() ? var() : var (undos.back().label) }, { "note", note },
-                  { "check", check ? var (true) : var() }, { "finds", finds }, { "tape", tape.toVar() }, { "phones", phonePort }, { "locked", locked }, { "claude", obj ({ { "may", claudeMay }, { "said", claudeSaid }, { "count", claudeCount } }) } });
+                  { "check", check ? var (true) : var() }, { "finds", finds.clone() }, { "tape", tape.toVar() }, { "phones", phonePort }, { "locked", locked }, { "claude", obj ({ { "may", claudeMay }, { "said", claudeSaid }, { "count", claudeCount } }) } });
 }
 
 var Mixer::meters()
@@ -698,7 +720,9 @@ var Mixer::capture()
         auto v = stripVar (*n, true);
         auto slots = obj ({});
         for (auto& p : *v["plugins"].getArray()) put (slots, p["id"].toString(), obj ({ { "on", p["on"] }, { "settings", p["settings"] } }));
-        put (o, n->strip->id, obj ({ { "fader", v["fader"] }, { "mute", v["mute"] }, { "pan", v["pan"] }, { "fx", v["fx"] }, { "sends", v["sends"] }, { "split", v["split"] }, { "knobs", v["knobs"] }, { "slots", slots } }));
+        auto by = obj ({});                              // by mix, not by its place in the list: places shift when a mix is removed
+        for (size_t i = 0; i < g.mixes.size(); ++i) put (by, g.mixes[i].strip->id, nth (v["sends"], (int) i));
+        put (o, n->strip->id, obj ({ { "fader", v["fader"] }, { "mute", v["mute"] }, { "pan", v["pan"] }, { "fx", v["fx"] }, { "sendsBy", by }, { "split", v["split"] }, { "knobs", v["knobs"] }, { "slots", slots } }));
     }
     return o;
 }
@@ -739,7 +763,7 @@ Array<var> Mixer::sceneMoves (const var& sc, bool doIt)
             for (int i = 0; i < numFx; ++i) one ("fx/" + String (i), g.fx[(size_t) i].strip->name, nth (v["fx"], i), glide, 0.05f);
         }
         if (t["pan"]) one ("pan", "pan", v["pan"], glide, 0.01f);
-        if (t["monitors"]) for (int i = 0; i < (int) g.mixes.size(); ++i) one ("send/" + String (i), "in " + g.mixes[(size_t) i].strip->name + "'s mix", nth (v["sends"], i), glide, 0.05f);
+        if (t["monitors"]) for (int i = 0; i < (int) g.mixes.size(); ++i) one ("send/" + String (i), "in " + g.mixes[(size_t) i].strip->name + "'s mix", v["sendsBy"][juce::Identifier (g.mixes[(size_t) i].strip->id)], glide, 0.05f);
         if (t["plugins"])
         {
             if (n->split.on) for (int i = 0; i < 2; ++i) one ("lane/" + String (i), i ? "side B" : "side A", nth (v["split"]["levels"], i), glide, 0.05f);
@@ -842,7 +866,7 @@ var Mixer::act (const var& w)
             ++rev;
             return good();
         }
-        if (what == "retryPlugin") { if (crashedOpening == p->desc.name) crashedOpening = {}; reviveSlot (p, *s); return done(); }
+        if (what == "retryPlugin") { if (crashedOpening == p->desc.name) crashedOpening = {}; const auto e = reviveSlot (p, *s); return e.isEmpty() ? done() : fail (e); }
         if (what == "turn")         // moves one of the plugin's own settings, 0 to 1
         {
             if (! p->working()) return fail ("Not working");
@@ -940,11 +964,14 @@ var Mixer::act (const var& w)
         if (w.hasProperty ("stereo") && s->kind == Strip::input && (bool) w["stereo"] != s->stereo.load())
         {
             auto chain = const_cast<Graph&> (engine.graph()).find (id)->chain;
-            change ({ id }, [] (Graph&) {});
+            s->duck.set (0, 0.01f);
+            if (engine.isRunning()) { juce::Thread::sleep (12); engine.waitForAudio(); }
             for (auto& p : chain) p->hold = true;
             engine.waitForAudio();
             s->stereo = (bool) w["stereo"];
             for (auto& p : chain) { if (p->working()) { p->inst->releaseResources(); fit (*p, *s); p->prepare (engine.rate(), engine.block()); } p->hold = false; }
+            engine.waitForAudio();
+            s->duck.set (1, 0.02f);
         }
         return done();
     }
@@ -953,26 +980,41 @@ var Mixer::act (const var& w)
         auto s = strip (id);
         if (s == nullptr || s->kind == Strip::fx || s->kind == Strip::main) return fail ("That one stays");
         endSoundcheck ("The channels changed");
-        const Graph was = engine.graph();
-        for (auto& p : const_cast<Graph&> (was).find (id)->chain) closeWindow (p->id);
-        int gone = -1;
-        for (size_t i = 0; i < was.mixes.size(); ++i) if (was.mixes[i].strip == s) gone = (int) i;
-        std::vector<std::pair<StripPtr, std::array<float, maxMixes>>> sends;
-        for (auto* n : const_cast<Graph&> (was).all()) { std::array<float, maxMixes> a {}; for (int i = 0; i < maxMixes; ++i) a[(size_t) i] = n->strip->send[i].get(); sends.push_back ({ n->strip, a }); }
+        const bool isMix = s->kind == Strip::mix;
+        Node node; int place = -1;
+        { auto& list = isMix ? engine.graph().mixes : engine.graph().inputs; for (size_t i = 0; i < list.size(); ++i) if (list[i].strip == s) { node = list[i]; place = (int) i; } }
+        if (place < 0) return fail ("That's gone");
+        for (auto& p : node.chain) closeWindow (p->id);
+        std::vector<std::pair<StripPtr, float>> sent;    // what everything sent to that mix
+        if (isMix) for (auto* n : const_cast<Graph&> (engine.graph()).all()) sent.push_back ({ n->strip, n->strip->send[place].get() });
         s->duck.set (0, 0.01f);
         change ({ id }, [&] (Graph& g)
         {
             std::erase_if (g.inputs, [&] (auto& n) { return n.strip == s; });
             std::erase_if (g.mixes, [&] (auto& n) { return n.strip == s; });
-            if (gone >= 0) for (auto& [st, a] : sends) for (int i = gone; i < maxMixes; ++i) st->send[i].set (i + 1 < maxMixes ? a[(size_t) i + 1] : offDb, 0.001f);
+            if (isMix) for (auto* n : g.all()) for (int i = place; i < maxMixes; ++i) n->strip->send[i].set (i + 1 < maxMixes ? n->strip->send[i + 1].get() : offDb, 0.001f);
         });
-        addUndo ("removing " + s->name, [this, was, sends, gone]
+        // Only that one goes back, where it was: whatever has been added or moved since stays.
+        addUndo ("removing " + s->name, [this, node, place, isMix, sent]
         {
+            if (isMix ? engine.graph().mixes.size() >= maxMixes : engine.graph().inputs.size() >= maxInputs)
+            {
+                const juce::ScopedLock l (lock);
+                note = "Couldn't put " + node.strip->name + " back: there's no room for another.";
+                ++rev;
+                return;
+            }
+            for (auto& p : node.chain) p->prepare (engine.rate(), engine.block());
             change ({}, [&] (Graph& g)
             {
-                for (auto* n : const_cast<Graph&> (was).all()) for (auto& p : n->chain) if (slot (p->id) == nullptr) p->prepare (engine.rate(), engine.block());
-                g = was;
-                if (gone >= 0) for (auto& [st, a] : sends) for (int i = 0; i < maxMixes; ++i) st->send[i].set (a[(size_t) i]);
+                auto& list = isMix ? g.mixes : g.inputs;
+                const int at = juce::jmin (place, (int) list.size());
+                if (isMix)
+                {
+                    for (auto* n : g.all()) { auto& sd = n->strip->send; for (int i = maxMixes - 1; i > at; --i) sd[i].set (sd[i - 1].get(), 0.001f); sd[at].set (offDb, 0.001f); }
+                    for (auto& [st, v] : sent) st->send[at].set (v, 0.001f);
+                }
+                list.insert (list.begin() + at, node);
             });
         });
         return done();

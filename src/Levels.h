@@ -10,6 +10,8 @@ namespace levels
 {
 using Vals = std::vector<float>;
 constexpr float silenceDb = -55, playingDb = -50, spillDb = 10, hissDb = 4.5f, loudHissDb = -35, hissSecs = 4;
+constexpr float howlDb = -30, howlSteadyDb = 0.5f, howlJumpDb = 12;
+constexpr double howlSecs = 1.5, howlBeforeSecs = 3;
 
 inline double power (double db) { return std::pow (10.0, db / 10.0); }
 inline float toDb (double p) { return p > 1e-12 ? (float) (10.0 * std::log10 (p)) : -120.0f; }
@@ -53,6 +55,18 @@ inline std::vector<bool> hiss (const Vals& v, double perSec)
     for (int i = 0; i + n <= size; i += hop) look (i);
     look (size - n);
     return out;
+}
+
+// Feedback that a limit is holding never reaches full scale, but it gives itself away: much louder than a few seconds
+// ago, and steadier than anyone plays or sings. v: one channel before its plugins, newest last.
+inline bool howl (const Vals& v, double perSec)
+{
+    const auto steady = (size_t) std::lround (howlSecs * perSec), before = (size_t) std::lround (howlBeforeSecs * perSec);
+    if (steady < 5 || before < 5 || v.size() < steady + before) return false;
+    const auto last = v.end() - (long) steady;
+    const auto [lo, hi] = std::minmax_element (last, v.end());
+    if (*lo < howlDb || *hi - *lo > howlSteadyDb) return false;
+    return *lo - percentile (Vals (last - (long) before, last), 50) >= howlJumpDb;
 }
 
 inline Vals blocks (const Vals& v, int n)

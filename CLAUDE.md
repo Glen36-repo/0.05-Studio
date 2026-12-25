@@ -4,11 +4,11 @@ Owner: Glen (bass, sound, lights). Plain, short Australian English on screen. Th
 
 ## Rules that must not be loosened
 - Sound is off when it opens, and after the sound card stops or changes. Only Glen turns it on. STOP always works, locked or not.
-- Every output has a limit, and nothing over full scale or not a number ever leaves. New channels, sends and scenes never start louder than off.
-- Faders move by themselves only while a soundcheck runs, 6 dB either way at most, and monitor sends only when a mix is built. After that nothing does. Any feedback puts back what was turned up. A scene shows what it will change first.
+- Every output has a limit, the solo output included (Main's), and nothing over full scale or not a number ever leaves. New channels, sends and scenes never start louder than off.
+- Faders move by themselves only while a soundcheck runs, 6 dB either way at most, and monitor sends only when a mix is built. After that nothing does. Any feedback puts back everything that was turned up: full scale for half a second, or a howl (`levels::howl`: 12 dB up and steady to half a dB for 1.5 s, which is what a limit holding feedback looks like; not tried on the real thing). A scene shows what it will change first.
 - A plugin that crashes or makes bad sound is switched off and its channel carries on.
 - The screen is served to this PC only. Phones have a separate way in (`Server::phones`): off by default, home network only, one mix per key, nothing else. Don't add to it without Glen's OK.
-- Claude Desktop may change the mix (Glen, 25/12/2026), only through `Mixer::claude` in `src/Claude.cpp`, where its limits are: with the sound on, 6 dB louder at most in 10 seconds, however it asks. It never gets sound on, output limits, the sound card, patching, phones, deleting or saving over a scene. Lock and Setup's switch stop it. Don't add to that without Glen's OK. Auto Mix Live's MCP is still read-only.
+- Claude Desktop may change the mix (Glen, 25/12/2026), only through `Mixer::claude` in `src/Claude.cpp`, where its limits are. With the sound on, `set_mix` goes 6 dB louder at most in any 10 seconds for each way to a speaker (a channel, its trim, its group and Main share one allowance; so do a send and that speaker), and a level that's off comes in at -20. Nothing is refused (Glen, 26/12/2026: it's only ever the rehearsal room): an unmute fades in over 4 s, Undo and a scene fade up over 10 s whatever rose a long way, and plugins and big knobs have no limit. It never gets sound on, output limits, the sound card, patching, phones, deleting or saving over a scene. Lock and Setup's switch stop it. Don't add to that without Glen's OK. Auto Mix Live's MCP is still read-only.
 - It never touches the Studio 192's own mixer or preamps.
 
 ## Layout
@@ -21,7 +21,10 @@ Owner: Glen (bass, sound, lights). Plain, short Australian English on screen. Th
 - A crashed plugin is never closed or asked anything again; `Slot::~Slot` leaks it on purpose.
 - Call `getAvailableDeviceTypes()` before choosing a card, or nothing opens the second time the program runs.
 - `mixer.lock` is held by the screen's requests: never load a plugin while holding it.
-- Mix numbers in sends are positions in the list of mixes, so removing a mix shifts them. `remove` handles it.
+- Mix numbers in sends are positions in the list of mixes, so removing a mix shifts them. `remove` and its undo handle it. Scenes keep sends by mix id (`sendsBy`) for the same reason.
+- `Param::set` with the same value, glide and start is ignored. To slow something already on its way, set the same value with a new glide.
+- Lock is checked in `Server` for `/api/set` and `/api/do` (`worksWhenLocked` lists what still works), not only on the screen. Phones aren't locked.
+- What `state()` sends is read after `mixer.lock` is let go: clone anything that's changed in place (finds, a scene's ticks, the list of recordings).
 - Plugins run inside this program. One that corrupts memory or crashes on its own thread can still take it down.
 
 - JUCE's `var[i]` crashes on something that isn't a list. Use `json::nth`.

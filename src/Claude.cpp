@@ -116,6 +116,66 @@ var Mixer::claude (const var& request)
     if (locked) return fail ("The mixer is locked. Glen can unlock it at the top right");
     const bool checking = check != nullptr && check->state == Soundcheck::running;
     if (checking && tool != "soundcheck" && tool != "record") return fail ("A soundcheck is running. Wait for it to finish, or stop it");
+    // ---- louder, with the sound on (Glen, 26/12/2026: nothing is refused, as it's only ever the rehearsal room)
+    // set_mix: 6 dB in any ten seconds for each way to a speaker, so a channel, its group and Main share one allowance.
+    // Unmuting, Undo and a scene fade up instead of jumping. Plugins and big knobs have no limit.
+    constexpr float allowance = 6, freeBelow = -26;      // from off, a level comes in at -20
+    const auto clock = juce::Time::getMillisecondCounter();
+    std::erase_if (claudeRises, [&] (auto& r) { return clock - r.when > 10000; });
+    std::vector<Rise> fresh;                             // this call's, kept once it has worked
+    auto rose = [&] (const String& at) { float sum = 0; for (auto* l : { &claudeRises, &fresh }) for (auto& r : *l) if (r.at == at) sum += r.db; return sum; };
+    auto groupOf = [] (const Strip& s) { const char p = s.part; return p == 'v' ? String ("group/0") : p == 'g' ? String ("group/1") : p == 'f' ? String ("group/2") : String(); };
+    auto own = [&] (const Strip& s) { return rose (s.id + "/trim") + rose (s.id + "/fader") + (groupOf (s).isEmpty() ? 0.0f : rose (groupOf (s))); };
+    auto used = [&] (const String& at)
+    {
+        const auto p = juce::StringArray::fromTokens (at, "/", "");
+        const float main = rose ("main/fader");
+        float most = 0;
+        if (p[0] == "group") { for (auto* l : { &g.inputs, &g.fx }) for (auto& n : *l) if (groupOf (*n.strip) == at) most = juce::jmax (most, rose (n.strip->id + "/trim") + rose (n.strip->id + "/fader")); return rose (at) + main + most; }
+        const auto s = strip (p[0]);
+        if (s == nullptr) return rose (at);
+        if (s->kind == Strip::main) { for (auto* l : { &g.inputs, &g.fx }) for (auto& n : *l) most = juce::jmax (most, own (*n.strip)); return rose (at) + most; }
+        if (s->kind == Strip::mix)
+        {
+            for (size_t i = 0; i < g.mixes.size(); ++i)
+                if (g.mixes[i].strip == s) for (auto* l : { &g.inputs, &g.fx }) for (auto& n : *l) most = juce::jmax (most, rose (n.strip->id + "/send/" + String ((int) i)) + rose (n.strip->id + "/trim"));
+            return rose (at) + most;
+        }
+        const int i = p[2].getIntValue();
+        if (p[1] == "send") return rose (at) + rose (s->id + "/trim") + (i >= 0 && i < (int) g.mixes.size() ? rose (g.mixes[(size_t) i].strip->id + "/fader") : 0.0f);
+        if (p[1] == "fx") return rose (at) + own (*s) + main + (i >= 0 && i < (int) g.fx.size() ? rose (g.fx[(size_t) i].strip->id + "/fader") + rose ("group/2") : 0.0f);
+        if (s->kind == Strip::fx) for (size_t f = 0; f < g.fx.size(); ++f) if (g.fx[f].strip == s) for (auto& n : g.inputs) most = juce::jmax (most, rose (n.strip->id + "/fx/" + String ((int) f)));
+        return own (*s) + main + most;
+    };
+
+    // Everything that sets how loud something is, as it stands now.
+    struct Was { StripPtr strip; Param* p; float v; bool mute; };
+    auto levelsNow = [&]
+    {
+        std::vector<Was> v;
+        for (auto* n : const_cast<Graph&> (engine.graph()).all())
+        {
+            auto& s = n->strip;
+            v.push_back ({ s, &s->fader, s->fader.get(), false }); v.push_back ({ s, &s->trim, s->trim.get(), false }); v.push_back ({ s, &s->mute, s->mute.get(), true });
+            for (auto& x : s->send) v.push_back ({ s, &x, x.get(), false });
+            for (auto& x : s->fxSend) v.push_back ({ s, &x, x.get(), false });
+        }
+        for (auto& x : engine.group) v.push_back ({ nullptr, &x, x.get(), false });
+        return v;
+    };
+    // After an Undo or a scene: what came up a long way, or came back from mute, is slowed to a fade.
+    auto soften = [&] (const std::vector<Was>& was)
+    {
+        int n = 0;
+        if (soundIsOn())
+            for (auto& w : was)
+            {
+                const float now = w.p->get();
+                if (w.mute) { if (w.v > 0.5f && now < 0.5f) { w.p->set (now, 4.0f); ++n; } }
+                else if (now > juce::jmax (w.v, freeBelow) + allowance) { w.p->set (now, 10.0f, juce::jmax (w.v, -40.0f)); ++n; }
+            }
+        return n == 0 ? String() : ". " + String (n) + (n == 1 ? " level is" : " levels are") + " fading up over a few seconds, as the sound is on";
+    };
     auto pass = [&] (const var& a, const String& did) { if (! (bool) a["ok"]) return a; tell (did); return say (did + (a["note"].toString().isNotEmpty() ? ". " + a["note"].toString() : String())); };
 
     if (tool == "set_mix")
@@ -156,17 +216,18 @@ var Mixer::claude (const var& request)
             const float now = after.count (at) ? after[at] : p->get();
             float to = juce::jlimit (lo, isLevel ? 6.0f : hi, isMute ? ((bool) v ? 1.0f : 0.0f) : (float) (double) v);
             String note;
+            float glide = 0.6f;
             if (isLevel && to > now && soundIsOn())
             {
-                // 6 dB in any ten seconds, however many times it's asked
-                auto& rise = claudeRise[at];
-                const auto t = juce::Time::getMillisecondCounter();
-                if (rise.second == 0 || t - rise.second > 10000 || now < rise.first) rise = { now, juce::jmax ((juce::uint32) 1, t) };
-                const float most = rise.first <= -60 ? -20.0f : juce::jmax (rise.first + 6, at.endsWith ("/trim") ? rise.first + 6 : -20.0f);
+                // 6 dB in any ten seconds, however many times or ways it's asked
+                const float base = at.endsWith ("/trim") ? now : juce::jmax (now, freeBelow);
+                const float most = juce::jmax (now, base + juce::jmax (0.0f, allowance - used (at)));
                 if (to > most) { to = most; note = "Held at " + db (to) + ". 6 dB louder is the most in 10 seconds while the sound is on"; }
+                if (to > base) fresh.push_back ({ at, to - base, clock });
             }
+            if (isMute && to < 0.5f && now > 0.5f && soundIsOn()) { glide = 4.0f; note = "It's fading in over 4 seconds, as the sound is on"; }
             after[at] = to;
-            moves.add (obj ({ { "at", at }, { "to", to } }));
+            moves.add (obj ({ { "at", at }, { "to", to }, { "glide", glide } }));
             const auto target = strip (at.upToFirstOccurrenceOf ("/", false, false));
             const auto who = target == nullptr ? name + " group" : target->kind == Strip::mix ? target->name + "'s speaker" : target->name;
             const auto text = who + label + (isMute ? (to > 0.5f ? " muted" : " unmuted") : at.endsWith ("/pan") ? " pan " + String (now, 2) + " to " + String (to, 2) : (at.endsWith ("/trim") ? " trim " : " ") + db (now) + " to " + db (to));
@@ -174,6 +235,7 @@ var Mixer::claude (const var& request)
             did.add (note.isEmpty() ? text : text + ". " + note);
         }
         if (const auto e = set (moves, 0.6f); e.isNotEmpty()) return fail (e);
+        claudeRises.insert (claudeRises.end(), fresh.begin(), fresh.end());
         tell (short_.size() > 3 ? "moved " + String (short_.size()) + " things" : short_.joinIntoString (", "));
         return say (did);
     }
@@ -274,7 +336,9 @@ var Mixer::claude (const var& request)
     {
         const auto id = sceneId (w["scene"]);
         if (id.isEmpty()) return noScene (w["scene"]);
-        return pass (act (obj ({ { "do", "goScene" }, { "id", id } })), "switched to " + (*scene (id))["name"].toString());
+        const auto was = levelsNow();
+        const auto a = act (obj ({ { "do", "goScene" }, { "id", id } }));
+        return pass (a, "switched to " + (*scene (id))["name"].toString() + ((bool) a["ok"] ? soften (was) : String()));
     }
     if (tool == "save_scene")
     {
@@ -293,7 +357,12 @@ var Mixer::claude (const var& request)
         const bool on = w["to"].toString() != "stop";
         return pass (act (obj ({ { "do", "record" }, { "on", on }, { "name", w["name"] } })), on ? "started recording" : "stopped recording");
     }
-    if (tool == "undo") { const auto what = undos.empty() ? String() : undos.back().label; return pass (act (obj ({ { "do", "undo" } })), "undid the last change"); }
+    if (tool == "undo")
+    {
+        const auto was = levelsNow();
+        const auto a = act (obj ({ { "do", "undo" } }));
+        return pass (a, "undid the last change" + ((bool) a["ok"] ? soften (was) : String()));
+    }
     return fail ("Don't know how to: " + tool);
 }
 

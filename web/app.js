@@ -99,10 +99,10 @@ const knobTo = (at, v) => {
   keep(at, v); set(at, v);
   $$(`[data-knob="${at}"]`).forEach((el) => { $('svg', el).outerHTML = knobSvg(v); el.setAttribute('aria-valuenow', Math.round(v * 100)); });
 };
-const rangeTo = (el, v) => {
+const rangeTo = (el, v, fine = false) => {
   const lo = +el.dataset.lo, hi = +el.dataset.hi;
   const log = el.dataset.log;
-  v = Math.max(lo, Math.min(hi, v)); v = log ? Math.round(v) : Math.round(v * 2) / 2;
+  v = Math.max(lo, Math.min(hi, v)); v = log ? Math.round(v) : fine ? Math.round(v * 10) / 10 : Math.round(v * 2) / 2;
   keep(el.dataset.range, v); set(el.dataset.range, v);
   el.style.setProperty('--pos', RANGE.pos(v, lo, hi, log)); el.setAttribute('aria-valuenow', v); $('b', el).textContent = rangeText(v, log);
 };
@@ -153,12 +153,12 @@ document.addEventListener('wheel', (e) => {
     let v = levelOf(d.fader);
     for (let i = 0; i < Math.abs(n); i++) {
       if (v <= -60) v = up ? -40 : OFF;
-      else { const s = v > -20 || (v === -20 && up) ? (fine ? 0.1 : 0.5) : 2; v = Math.round((v + (up ? s : -s)) * 10) / 10; if (v < -40) v = up ? -40 : OFF; }
+      else { const s = v > -20 || (v === -20 && up) ? (fine ? 0.1 : 0.5) : fine ? 0.5 : 2; v = Math.round((v + (up ? s : -s)) * 10) / 10; if (v < -40) v = up ? -40 : OFF; }
     }
     moveTo(d.fader, v);
   } else if (kind === 'pan') panTo(d.pan, Math.round((byId(d.pan).pan + n * 0.05) * 20) / 20);
   else if (kind === 'knob') knobTo(d.knob, levelOf(d.knob) + n * (fine ? 0.005 : 0.02));
-  else rangeTo(el, d.log ? levelOf(d.range) * 2 ** (n / (fine ? 24 : 12)) : levelOf(d.range) + n * 0.5);
+  else rangeTo(el, d.log ? levelOf(d.range) * 2 ** (n / (fine ? 24 : 12)) : levelOf(d.range) + n * (fine ? 0.1 : 0.5), fine);
 }, { passive: false });
 document.addEventListener('dblclick', (e) => { const p = e.target.closest('[data-pan]'); if (p) panTo(p.dataset.pan, 0); });
 document.addEventListener('keydown', (e) => {

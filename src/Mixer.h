@@ -22,6 +22,7 @@ public:
     juce::String set (const juce::var& changes, float glide = 0.03f);         // [{at: "ch1/fader", to: -6}], returns what went wrong, or nothing
     juce::var act (const juce::var& what);               // {do: "addPlugin", ...}, message thread. {ok, error, ...}
     bool soundIsOn() const { return engine.sound.get() > 0.5f; }
+    bool isLocked() { const juce::ScopedLock l (lock); return locked; }
     void saveNow();
     juce::var claude (const juce::var& request);         // {tool, with}, message thread (Claude.cpp). {ok, answer} or {ok, error}
 
@@ -59,7 +60,7 @@ private:
     void fit (Slot&, const Strip&);
     void putState (const SlotPtr&, const Strip&, const juce::MemoryBlock&);
     double measure (const SlotPtr&, const Strip&);
-    void reviveSlot (const SlotPtr&, const Strip&);
+    juce::String reviveSlot (const SlotPtr&, const Strip&);           // returns what went wrong, or nothing
     void closeWindow (const juce::String& slotId);
     void addUndo (const juce::String& label, std::function<void()>, const juce::String& key = {});
     void freshStart();
@@ -134,7 +135,10 @@ private:
     bool claudeMay = true, locked = false;
     juce::String claudeSaid;
     int claudeCount = 0;
-    std::map<juce::String, std::pair<float, juce::uint32>> claudeRise;   // where each level was when it last started going up
+    struct Rise { juce::String at; float db; juce::uint32 when; };
+    std::vector<Rise> claudeRises;                       // what Claude has turned up in the last ten seconds
+    std::map<int, levels::Vals> raw;                     // each input's last few seconds as they came, to spot a howl
+    juce::uint32 lastSettingsSave = 0;
     std::atomic<int> rev { 1 };
     std::atomic<bool> dirty { false };
     std::atomic<double> cardIn { 0 }, cardOut { 0 };     // ms, what the sound card says

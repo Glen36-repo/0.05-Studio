@@ -91,6 +91,17 @@ int main()
     { Band b; b.on.erase ("chris"); b.go(); b.sc->press ("skip", "chris"); b.play (150); CHECK (b.sc->state == Soundcheck::locked); CHECK (b.faders["chris"] == -2); }
     { Band b; b.names = { "stew", "chris" }; b.go(); b.play (120); CHECK (b.sc->state == Soundcheck::locked); }
     { Band b; b.names = { "gtr", "bass", "drums" }; b.go(); b.play (120); CHECK (b.sc->state == Soundcheck::locked); }
+    { Band b; b.lev["gtr"] -= 5; b.lev["bass"] -= 5; b.go(); b.play (30); CHECK (b.sc->state == Soundcheck::running); int up = 0; for (auto& n : b.names) up += b.faders[n] > b.start[n] + 0.5f; CHECK (up >= 2);    // feedback: everything that went up comes back, not just the one howling
+      b.peak["chris"] = -0.5f; b.play (1); CHECK (b.sc->state == Soundcheck::stopped); for (auto& n : b.names) CHECK (b.faders[n] <= b.start[n] + 0.01f); }
+    { Band b; b.go(); b.play (30); b.sc->feedback ("gtr"); CHECK (b.sc->state == Soundcheck::stopped); CHECK (b.sc->feedback ("gtr").empty()); CHECK (b.sc->prompt().over.find ("gtr") != string::npos); }
+    // a howl that a limit is holding: loud, sudden and dead steady. Singing and playing aren't.
+    { std::mt19937 rng (3); auto rnd = [&] (float a, float c) { return std::uniform_real_distribution<float> (a, c) (rng); };
+      Vals quiet, howl1, sung, pad, kick;
+      for (int i = 0; i < 60; ++i) { quiet.push_back (-45 + rnd (-3, 3)); }
+      howl1 = sung = kick = quiet; pad.assign (60, -20.0f);
+      for (int i = 0; i < 30; ++i) { howl1.push_back (-18 + rnd (-0.1f, 0.1f)); sung.push_back (-18 + rnd (-1.5f, 1.5f)); pad.push_back (-20 + rnd (-0.1f, 0.1f)); kick.push_back (-10 - 16 * (float) std::fmod (i * 0.1, 1.0)); }
+      CHECK (howl (howl1, 20)); CHECK (! howl (sung, 20)); CHECK (! howl (pad, 20)); CHECK (! howl (kick, 20)); CHECK (! howl (quiet, 20)); CHECK (! howl ({}, 20));
+      Vals low = quiet; for (int i = 0; i < 30; ++i) low.push_back (-33.0f); CHECK (! howl (low, 20)); }
     // step by step
     { Band b; b.go (true, true); string seen; std::set<string> all = b.on;
       for (int i = 0; i < 300 && b.sc->state == Soundcheck::running; ++i) { auto s = b.sc->steps()[(size_t) b.sc->stepNow()]; if (seen.find (s.what + s.id) == string::npos) seen += s.what + s.id + " "; b.on = s.what == "inst" ? std::set<string> { s.id } : s.what == "band" ? std::set<string> { "gtr", "gtr2", "bass", "drums" } : all; b.play (1); }

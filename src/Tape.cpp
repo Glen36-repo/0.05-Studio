@@ -48,6 +48,7 @@ String Tape::record (const String& name, const std::vector<Track>& tracks, int m
     dir.getChildFile ("take.json").replaceWithText (juce::JSON::toString (info));
     { const juce::SpinLock::ScopedLockType l (lock); writers = std::move (fresh); }
     isRecording = true;
+    const juce::ScopedLock m (meta);
     list = var();
     return {};
 }
@@ -61,6 +62,7 @@ void Tape::stopRecording()
     info.getDynamicObject()->setProperty ("secs", (double) done / rate);
     info.getDynamicObject()->setProperty ("lost", lost.load());
     now.getChildFile ("take.json").replaceWithText (juce::JSON::toString (info));
+    const juce::ScopedLock m (meta);
     list = var();
 }
 
@@ -98,7 +100,7 @@ String Tape::play (const String& take, const std::map<String, int>& patch, doubl
     juce::AudioBuffer<float> first (2, size);
     for (auto& f : fresh) { f.file->setReadTimeout (1000); f.file->read (&first, 0, size, 0, true, true); f.file->setReadTimeout (0); }   // have the start ready
     { const juce::SpinLock::ScopedLockType l (lock); readers = std::move (fresh); }
-    playingId = take;
+    { const juce::ScopedLock m (meta); playingId = take; }
     isPlaying = true;
     return {};
 }
@@ -108,6 +110,7 @@ void Tape::stopPlaying()
     if (! isPlaying.exchange (false)) return;
     std::vector<Reader> old;
     { const juce::SpinLock::ScopedLockType l (lock); std::swap (old, readers); }
+    const juce::ScopedLock m (meta);
     playingId = {};
 }
 
@@ -119,6 +122,7 @@ String Tape::remove (const String& take)
     const auto dir = folder.getChildFile (take);
     if (! dir.getChildFile ("take.json").existsAsFile()) return "That recording's gone";
     if ((isRecording && dir == now) || (isPlaying && take == playingId)) return "Stop it first";
+    const juce::ScopedLock m (meta);
     list = var();
     return dir.moveToTrash() ? String() : "Couldn't move it to the recycle bin";
 }
@@ -168,7 +172,8 @@ void Tape::after (const float* const* in, int numIn, const float* const* out, in
 
 var Tape::toVar()
 {
-    if (list.isArray()) return list;
+    const juce::ScopedLock m (meta);
+    if (list.isArray()) return list.clone();
     juce::Array<var> a;
     auto dirs = folder.findChildFiles (File::findDirectories, false);
     dirs.sort();
@@ -185,11 +190,12 @@ var Tape::toVar()
         a.add (var (o));
     }
     list = a;
-    return list;
+    return list.clone();
 }
 
-var Tape::progress() const
+var Tape::progress()
 {
+    const juce::ScopedLock m (meta);
     auto* o = new juce::DynamicObject();
     o->setProperty ("recording", isRecording.load()); o->setProperty ("playing", isPlaying ? playingId : String());
     o->setProperty ("at", isRecording ? (double) done / rate : (double) at / rate); o->setProperty ("length", (double) length / rate); o->setProperty ("lost", lost.load());

@@ -87,6 +87,12 @@ int main()
     { Rig r; r.ch->fader.set (0); r.ch->pan.set (-1); r.e.group[0].set (-6.0206f); r.play (200); CHECK (close (r.peak (0), 0.05f)); }
     { Rig r; r.ch->fader.set (0, 4); r.play (750); const float half = r.peak (0); CHECK (half > 0 && half < 0.05f); r.play (800); CHECK (close (r.peak (0), 0.1f * root)); }    // a 4 s glide takes 4 s
 
+    { Rig r; r.level = 1; r.ch->trim.set (20); r.ch->solo.set (1); r.e.soloOut = 4; r.main->ceiling.set (-6); r.play (400);                        // solo has Main's limit
+      CHECK (r.peak (4) <= dbGain (-6) + 1e-4f); CHECK (r.peak (4) > 0.4f); CHECK (r.peak (0) == 0); }
+    { Rig r; r.ch->pan.set (-1); r.ch->fader.set (0); r.ch->fader.set (0, 4); r.play (750); CHECK (r.peak (0) < 0.01f);                                 // the same place with a longer glide slows it
+      r.play (800); CHECK (close (r.peak (0), 0.1f)); r.ch->fader.set (0); r.play (10); CHECK (close (r.peak (0), 0.1f)); }
+    { Rig r; r.ch->pan.set (-1); r.ch->fader.set (0, 4, -40); r.play (750); CHECK (r.peak (0) > 0.007f && r.peak (0) < 0.014f); r.play (800); CHECK (close (r.peak (0), 0.1f)); }   // a fade-in that starts where it can be heard
+
     // plugins
     { Rig r; auto s = r.slot ([] (float x) { return x * 2; }); r.use ({ s }); r.ch->fader.set (0); r.ch->pan.set (-1); r.play (200); CHECK (close (r.peak (0), 0.2f));
       r.step = 0; s->on.set (0); r.play (200); CHECK (close (r.peak (0), 0.1f)); CHECK (r.step < 0.2f * 0.14f); s->on.set (1); r.ch->dry.set (1); r.play (200); CHECK (close (r.peak (0), 0.1f)); }

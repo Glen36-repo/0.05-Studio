@@ -21,6 +21,12 @@ public:
     {
         setUsingNativeTitleBar (true);
         setResizable (true, false);
+        if (s.port() == 0)
+        {
+            cantShow ("The mixer's screen couldn't open, as something else on this PC is using its way in (ports 8775 to 8794). Close other copies of this program, or restart the PC, then open it again.", false);
+            setVisible (true);
+            return;
+        }
        #if JUCE_WEB_BROWSER
         const auto o = juce::WebBrowserComponent::Options().withBackend (juce::WebBrowserComponent::Options::Backend::webview2).withKeepPageLoadedWhenBrowserIsHidden()
             .withWinWebView2Options (juce::WebBrowserComponent::Options::WinWebView2().withUserDataFolder (folder.getChildFile ("window")).withBackgroundColour (juce::Colour (0xff08080b)).withStatusBarDisabled().withBuiltInErrorPageDisabled());
@@ -54,25 +60,26 @@ private:
 
     struct Help : juce::Component
     {
-        Help (const String& why, const String& url)
+        Help (const String& why, const String& url, bool webView)
         {
-            text.setText (why + "\n\nGet WebView2 from Microsoft, install it, then open this program again. Until then, the mixer works in a browser. Keep this window open: it's what makes the sound.", juce::dontSendNotification);
+            text.setText (webView ? why + "\n\nGet WebView2 from Microsoft, install it, then open this program again. Until then, the mixer works in a browser. Keep this window open: it's what makes the sound." : why, juce::dontSendNotification);
             text.setFont (juce::FontOptions (17.0f));
             text.setJustificationType (juce::Justification::topLeft);
             get.onClick = [] { juce::URL ("https://go.microsoft.com/fwlink/p/?LinkId=2124703").launchInDefaultBrowser(); };
             open.onClick = [url] { juce::URL (url).launchInDefaultBrowser(); };
-            for (auto* c : std::initializer_list<juce::Component*> { &text, &get, &open }) addAndMakeVisible (c);
+            addAndMakeVisible (text);
+            if (webView) for (auto* c : std::initializer_list<juce::Component*> { &get, &open }) addAndMakeVisible (c);
             setSize (620, 260);
         }
         void resized() override { auto r = getLocalBounds().reduced (24); auto b = r.removeFromBottom (52); get.setBounds (b.removeFromLeft (b.getWidth() / 2).withTrimmedRight (6)); open.setBounds (b.withTrimmedLeft (6)); text.setBounds (r); }
         juce::Label text;
         juce::TextButton get { "Get WebView2" }, open { "Open in a browser" };
     };
-    void cantShow (const String& why)
+    void cantShow (const String& why, bool webView = true)
     {
         if (isFullScreen()) setFullScreen (false);
         setResizeLimits (300, 200, 10000, 10000);
-        setContentOwned (new Help (why, url), true);
+        setContentOwned (new Help (why, url, webView), true);
         centreWithSize (getWidth(), getHeight());
     }
     Mixer& mixer;

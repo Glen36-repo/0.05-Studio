@@ -500,3 +500,60 @@ def test_recording_survives_a_power_cut(app):
     assert t["secs"] >= 3
     app.ok("play", id=t["id"])
     assert app.out("ch6") > -40
+
+
+def test_a_scene_keeps_each_persons_monitor_after_a_mix_is_removed(app):
+    mixes = [m["id"] for m in app.state()["mixes"]]
+    app.set(**{f"ch1__send__{i}": -i - 1 for i in range(5)})
+    sid = app.ok("saveScene", name="Mons")["id"]
+    app.ok("editScene", id=sid, ticks=[{"strip": "ch1", "col": "monitors", "on": True}])
+    app.ok("remove", id=mixes[1])                           # CHRIS goes
+    app.set(**{f"ch1__send__{i}": -30 for i in range(4)})
+    app.ok("goScene", id=sid)
+    assert app.strip("ch1")["sends"][:5] == [-1, -3, -4, -5, -100]      # JAMIE, GLEN and CAL still get their own
+
+
+def test_undo_of_a_remove_keeps_what_was_added_since(app):
+    app.ok("remove", id="ch2")
+    new = app.ok("addChannel", name="KEYS")["id"]
+    app.ok("move", id=new, by=-1)
+    app.ok("undo")
+    assert [c["name"] for c in app.state()["inputs"]] == ["STEW", "CHRIS", "JAMIE", "JAMIE GTR", "CHRIS GTR", "BASS", "KEYS", "DRUMS"]
+    first = app.state()["mixes"][0]["id"]
+    app.set(ch1__send__0=-7, ch1__send__1=-8)
+    app.ok("remove", id=first)
+    app.ok("addMix", name="KEYS")
+    app.ok("undo")
+    assert [m["name"] for m in app.state()["mixes"]] == ["STEW", "CHRIS", "JAMIE", "GLEN", "CAL", "KEYS"] and app.strip("ch1")["sends"][:3] == [-7, -8, -100]
+
+
+def test_lock_holds_for_every_screen(app):
+    app.set(ch1__fader=-10)
+    app.ok("lock", on=True)
+    assert "locked" in app.call("/api/set", [{"at": "ch1/fader", "to": 0}])["error"] and app.strip("ch1")["fader"] == -10
+    for what, k in (("remove", {"id": "ch1"}), ("undo", {}), ("addChannel", {"name": "X"}), ("card", {})):
+        assert "locked" in app.do(what, **k)["error"]
+    app.ok("sound", on=True)
+    app.ok("stop")
+    assert not app.state()["sound"]
+    app.ok("lock", on=False)
+    app.set(ch1__fader=0)
+    assert app.strip("ch1")["fader"] == 0
+
+
+def test_a_saved_mix_with_odd_bits_still_opens(app):
+    app.set(ch1__fader=-5)
+    time.sleep(2.5)
+    app.kill()
+    f = app.data / "session.json"
+    s = json.loads(f.read_text())
+    s["inputs"][1]["part"] = "\u00e9"
+    s["inputs"][0]["knobs"] = [{"name": "X"}]
+    s["chains"] = [{"name": "bad"}, 7]
+    s["scenes"] = [3, {"id": "s90", "name": "Old", "ticks": {"ch1": {"monitors": True}}, "values": {"ch1": {"sends": [-9, -8]}}}]
+    f.write_text(json.dumps(s))
+    app.start()
+    st = app.state()
+    assert app.strip("ch1")["fader"] == -5 and st["inputs"][1]["part"] == "o" and st["chains"] == [] and [x["name"] for x in st["scenes"]] == ["Old"]
+    app.ok("goScene", id="s90")
+    assert app.strip("ch1")["sends"][:2] == [-9, -8]

@@ -9,24 +9,37 @@ constexpr float offDb = -100.0f, topDb = 10.0f;
 // A value the screen sets and the sound glides to, so nothing clicks.
 struct Param
 {
-    explicit Param (float v = 0) : target (v), cur (v), seen (v) {}
-    std::atomic<float> target, glide { 0.03f };
-    void set (float v, float secs = 0.03f) { glide = secs; target = v; }
+    explicit Param (float v = 0) : target (v), cur (v) {}
+    std::atomic<float> target, glide { 0.03f }, from { -1000.0f };
+    // startAt: a rise begins no lower than this, so a long fade-in isn't spent below what anyone can hear
+    void set (float v, float secs = 0.03f, float startAt = -1000.0f)
+    {
+        if (juce::exactlyEqual (v, target.load()) && juce::exactlyEqual (secs, glide.load()) && juce::exactlyEqual (startAt, from.load())) return;
+        glide = secs; from = startAt; target = v; ++stamp;      // the stamp last: the audio thread reads it first
+    }
     float get() const { return target; }
-    void start (float v) { target = v; cur = seen = v; } // before the audio thread knows about it
+    void start (float v) { target = v; cur = v; ++stamp; } // before the audio thread knows about it
 
     // audio thread only: the value at the start and the end of this block
     struct Ramp { float from, to; };
     Ramp step (double secs)
     {
+        const int s = stamp;
         const float t = target;
-        if (! juce::exactlyEqual (t, seen)) { seen = t; perSec = std::abs (t - cur) / juce::jmax (0.001f, glide.load()); }
+        if (s != seen)
+        {
+            seen = s;
+            if (const float f = from; t > cur && cur < f) cur = juce::jmin (f, t);
+            perSec = std::abs (t - cur) / juce::jmax (0.001f, glide.load());
+        }
         const float was = cur, most = perSec * (float) secs;
         cur = std::abs (t - cur) <= most ? t : cur + (t > cur ? most : -most);
         return { was, cur };
     }
 private:
-    float cur, seen, perSec = 0;
+    std::atomic<int> stamp { 0 };
+    float cur, perSec = 0;
+    int seen = 0;
 };
 
 inline float dbGain (float db) { return db <= offDb + 0.5f ? 0.0f : std::pow (10.0f, db * 0.05f); }
@@ -188,6 +201,7 @@ private:
     double toneAt = 0, beat = 0;
     juce::int64 samples = 0;
     int toneLeft = 0, toneOut = -1, frameSamples = 0;
+    float soloLimit = 1.0f;
     juce::AbstractFifo fifo { 64 };
     LevelFrame frames[64];
 };

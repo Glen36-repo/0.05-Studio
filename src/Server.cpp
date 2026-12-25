@@ -27,17 +27,27 @@ static bool asset (const String& name, const char* type, httplib::Response& r)
 }
 
 // Runs on the message thread, where plugins and the sound card have to be handled, and waits for the answer.
+static std::atomic<bool> closing { false };              // the program is shutting: nothing more is started, and nobody waits
 static var onMessageThread (std::function<var()> f)
 {
     struct Job { var answer; juce::WaitableEvent done; };
     auto job = std::make_shared<Job>();
-    if (! juce::MessageManager::callAsync ([job, f] { job->answer = f(); job->done.signal(); })) return Mixer::fail ("Closing");
-    if (! job->done.wait (180000)) return Mixer::fail ("That's taking too long. Check for a plugin's own message window.");
-    return job->answer;
+    if (closing || ! juce::MessageManager::callAsync ([job, f] { if (! closing) job->answer = f(); job->done.signal(); })) return Mixer::fail ("Closing");
+    for (int i = 0; i < 1800; ++i)
+    {
+        if (job->done.wait (100)) return closing ? Mixer::fail ("Closing") : job->answer;
+        if (closing) return Mixer::fail ("Closing");
+    }
+    return Mixer::fail ("That's taking too long. Check for a plugin's own message window.");
 }
+
+// Lock is for the whole mixer, not just the screen that pressed it. These still work.
+static bool worksWhenLocked (const String& what) { return juce::StringArray { "stop", "lock", "sound", "noted", "previewScene" }.contains (what); }
+static const char* const lockedText = "The mixer is locked. Unlock it at the top right";
 
 Server::Server (Mixer& m, int port, juce::File folder) : mixer (m)
 {
+    closing = false;
     // Only pages this program served may use it, so a web page open in a browser can't touch the mix.
     http.set_pre_routing_handler ([] (const httplib::Request& q, httplib::Response& r)
     {
@@ -57,12 +67,14 @@ Server::Server (Mixer& m, int port, juce::File folder) : mixer (m)
     http.Get ("/api/plugins", [this] (auto&, auto& r) { json (r, mixer.pluginList()); });
     http.Post ("/api/set", [this] (auto& q, auto& r)
     {
+        if (mixer.isLocked()) { json (r, Mixer::fail (lockedText)); return; }
         const auto e = mixer.set (juce::JSON::parse (String::fromUTF8 (q.body.data(), (int) q.body.size())));
         json (r, e.isEmpty() ? juce::JSON::parse ("{\"ok\":true}") : Mixer::fail (e));
     });
     http.Post ("/api/do", [this] (auto& q, auto& r)
     {
         const var w = juce::JSON::parse (String::fromUTF8 (q.body.data(), (int) q.body.size()));
+        if (w.isObject() && mixer.isLocked() && ! worksWhenLocked (w["do"].toString())) { json (r, Mixer::fail (lockedText)); return; }
         json (r, w.isObject() ? onMessageThread ([this, w] { return mixer.act (w); }) : Mixer::fail ("Didn't understand that"));
     });
     http.Post ("/api/claude", [this] (auto& q, auto& r)
@@ -137,7 +149,7 @@ var Server::loudest (double secs)
     return var (a);
 }
 
-Server::~Server() { mixer.phones = nullptr; phones (false); http.stop(); if (thread.joinable()) thread.join(); }
+Server::~Server() { closing = true; mixer.phones = nullptr; phones (false); http.stop(); if (thread.joinable()) thread.join(); }
 
 // Serves one page and one address, and nothing works without a mix's own key. Off until Glen turns it on.
 int Server::phones (bool on)
