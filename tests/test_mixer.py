@@ -273,13 +273,43 @@ def test_a_plugin_that_crashed_while_opening_is_left_off(app):
     assert not app.strip("ch1")["plugins"][0]["fault"]
 
 
+def test_a_shell_that_moves_its_list_opens_the_right_plugins(app):
+    """WaveShell does this. Before JUCE was patched, neither of these opened."""
+    for name in ("Shell Stereo", "Shell Kit"):
+        app.ok("addPlugin", id="ch1", plugin=app.plugin(name))
+    app.set(ch1__fader=0, main__fader=0)
+    app.ok("sound", on=True)
+    time.sleep(0.5)
+    stereo, kit = app.strip("ch1")["plugins"]
+    assert not stereo["fault"] and not kit["fault"]
+    app.ok("turn", id=kit["id"], index=0, to=1 / 5)         # Late: only shows if it really is its own plugin's setting
+    assert app.wait(lambda: app.strip("ch1")["plugins"][1]["ms"] == pytest.approx(10))
+    time.sleep(2.5)
+    app.kill()
+    app.start()
+    assert [(p["name"], p["fault"], p["missing"]) for p in app.strip("ch1")["plugins"]] == [("Shell Stereo", "", False), ("Shell Kit", "", False)]
+    assert app.wait(lambda: app.strip("ch1")["plugins"][1]["ms"] == pytest.approx(10))
+
+
+def test_a_plugin_that_crashes_as_it_opens_never_reaches_the_mix(app):
+    app.ok("sound", on=True)
+    r = app.do("addPlugin", id="ch1", plugin=app.plugin("Shell Bad"))
+    assert not r["ok"] and "crashed in a test while opening" in r["error"], r
+    r = app.call("/api/claude", {"tool": "add_plugin", "with": {"channel": app.strip("ch1")["name"], "plugin": "shell bad"}})
+    assert not r["ok"] and "crashed in a test" in r["error"], r
+    assert app.state()["sound"] and app.meters()["running"] and not app.strip("ch1")["plugins"]
+    assert not (app.data / "opening.txt").exists()
+    assert (app.data / "plugin-tries.txt").read_text().count("crashed in a test") == 2
+    app.ok("addPlugin", id="ch1", plugin=app.plugin("Shell Kit"))
+
+
 def test_a_file_that_isnt_a_plugin_only_fails_itself(app):
     (app.data.parent / "plugins" / "Rubbish.vst3").write_text("not a plugin")
     try:
         app.ok("scan")
         assert app.wait(lambda: not app.state()["plugins"]["on"], 60)
         found = app.call("/api/plugins")
-        assert [b["name"] for b in found["bad"]] == ["Rubbish"] and len(found["list"]) == 2
+        assert [b["name"] for b in found["bad"]] == ["Rubbish"] and len(found["list"]) == 5
     finally:
         (app.data.parent / "plugins" / "Rubbish.vst3").unlink()
 

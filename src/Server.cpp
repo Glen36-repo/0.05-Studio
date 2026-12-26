@@ -75,6 +75,8 @@ Server::Server (Mixer& m, int port, juce::File folder) : mixer (m)
     {
         const var w = juce::JSON::parse (String::fromUTF8 (q.body.data(), (int) q.body.size()));
         if (w.isObject() && mixer.isLocked() && ! worksWhenLocked (w["do"].toString())) { json (r, Mixer::fail (lockedText)); return; }
+        if (const auto what = w["do"].toString(); what == "addPlugin" || what == "retryPlugin")
+            if (const auto e = mixer.tryFirst (w, [] { return closing.load(); }); e.isNotEmpty()) { json (r, Mixer::fail (e)); return; }
         json (r, w.isObject() ? onMessageThread ([this, w] { return mixer.act (w); }) : Mixer::fail ("Didn't understand that"));
     });
     http.Post ("/api/claude", [this] (auto& q, auto& r)
@@ -86,6 +88,8 @@ Server::Server (Mixer& m, int port, juce::File folder) : mixer (m)
             json (r, loudest (secs));
             return;
         }
+        if (w["tool"].toString() == "add_plugin" && ! mixer.isLocked())
+            if (const auto e = mixer.tryFirst (w["with"], [] { return closing.load(); }); e.isNotEmpty()) { json (r, Mixer::fail (e)); return; }
         json (r, w.isObject() ? onMessageThread ([this, w] { return mixer.claude (w); }) : Mixer::fail ("Didn't understand that"));
     });
     http.Get ("/(.*)", [this, folder] (auto& q, auto& r)

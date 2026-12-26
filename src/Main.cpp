@@ -1,5 +1,6 @@
 #include "Server.h"
 #include "Mcp.h"
+#include "Trial.h"
 #include <juce_gui_extra/juce_gui_extra.h>
 #if JUCE_WINDOWS
  #include <windows.h>
@@ -93,18 +94,19 @@ public:
     const String getApplicationName() override { return "0.05 Studio Mix Live"; }
     const String getApplicationVersion() override { return APP_VERSION; }
     // the plugin check runs as a second copy, and so does the pretend one
-    bool moreThanOneInstanceAllowed() override { const auto a = getCommandLineParameters(); return a.contains ("--scan-one") || a.contains ("--data") || a.contains ("--mcp") || a.contains ("--claude-"); }
+    bool moreThanOneInstanceAllowed() override { const auto a = getCommandLineParameters(); return a.contains ("--scan-one") || a.contains ("--try-one") || a.contains ("--data") || a.contains ("--mcp") || a.contains ("--claude-"); }
     void anotherInstanceStarted (const String&) override { if (window) window->toFront (true); }
 
     void initialise (const String&) override
     {
         const juce::ArgumentList args ("", getCommandLineParameterArray());
-        if (args.containsOption ("--scan-one"))
+        if (args.containsOption ("--scan-one|--try-one"))
         {
            #if JUCE_WINDOWS
             SetErrorMode (SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
            #endif
             const auto a = getCommandLineParameterArray();
+            if (a.contains ("--try-one")) { trial::child (File (a[a.indexOf ("--try-one") + 1]), File (a[a.indexOf ("--out") + 1])); return; }
             setApplicationReturnValue (Plugins::scanOne (a[a.indexOf ("--scan-one") + 1], File (a[a.indexOf ("--out") + 1])));
             quit();
             return;

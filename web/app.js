@@ -435,7 +435,7 @@ const addPlugin = async (from) => {
   $('.found', dialog).onclick = async (e) => {
     const b = e.target.closest('[data-plugin]');
     if (!b) return;
-    $('.found', dialog).innerHTML = `<p>Opening ${esc(b.firstChild.textContent)}\u2026</p>`;
+    $('.found', dialog).innerHTML = `<p>Opening ${esc(b.firstChild.textContent)}\u2026</p><p class="soft">The first time, it\u2019s tested away from the mix, so it can take a little while.</p>`;
     const r = await act('addPlugin', { id: rack, plugin: b.dataset.plugin, lane });
     dialog.close();
     if (!r.ok) return;

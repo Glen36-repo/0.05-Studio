@@ -1,4 +1,5 @@
 #include "Mixer.h"
+#include "Trial.h"
 #include "Pretend.h"
 #include "Front.h"
 #include "Json.h"
@@ -386,6 +387,32 @@ void Mixer::fit (Slot& s, const Strip& strip)
             for (int i = 0; i < l.outputBuses.size(); ++i) if (i == 0) l.outputBuses.set (0, out); else if (! keepSides) l.outputBuses.set (i, juce::AudioChannelSet::disabled());
             if (p.checkBusesLayoutSupported (l) && p.setBusesLayout (l)) return;
         }
+}
+
+String Mixer::tryFirst (const var& w, const std::function<bool()>& stop)
+{
+    std::unique_ptr<juce::PluginDescription> d;
+    if (const String want = w["plugin"].toString().trim(); want.isNotEmpty())
+    {
+        d = plugins.find (want);
+        if (d == nullptr)                                 // Claude asks by name
+        {
+            const auto all = plugins.toVar();
+            for (auto& p : *all["list"].getArray()) if (d == nullptr && p["name"].toString().equalsIgnoreCase (want)) d = plugins.find (p["id"]);
+        }
+    }
+    else
+    {
+        const juce::ScopedLock l (lock);
+        if (auto s = slot (w["id"].toString())) d = std::make_unique<juce::PluginDescription> (s->desc);
+        if (d) if (auto newer = plugins.find (d->createIdentifierString())) d = std::move (newer);
+    }
+    if (d == nullptr) return {};                          // whatever comes next says why
+    const auto id = d->createIdentifierString();
+    { const juce::ScopedLock l (lock); if (tried.contains (id)) return {}; }
+    const auto why = trial::run (*d, engine.rate(), engine.block(), folder, stop);
+    if (why.isEmpty()) { const juce::ScopedLock l (lock); tried.addIfNotAlreadyThere (id); }
+    return why;
 }
 
 Mixer::SlotPtr Mixer::makeSlot (const juce::PluginDescription& d, const Strip& strip, const MemoryBlock* settings, String& error)

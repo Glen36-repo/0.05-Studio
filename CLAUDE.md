@@ -12,11 +12,13 @@ Owner: Glen (bass, sound, lights). Plain, short Australian English on screen. Th
 - It never touches the Studio 192's own mixer or preamps.
 
 ## Layout
-`src/Engine` the sound (no files, no screen), `src/Mixer` everything around it (card, plugins, scenes, undo, saving), `src/Auto` soundcheck, monitors, knobs, phones and recording inside the mixer, `src/Soundcheck` + `src/Levels.h` the sums (no JUCE, no clock: test with made-up bands), `src/Tape` recording, `src/Mcp` Claude Desktop's side (a second copy run with `--mcp`, JSON over stdio), `src/Claude` what it may do, `src/Plugins` finding VST3s in a separate copy of the program, `src/Server` the screen's way in, `src/Main` windows and options, `src/Pretend.h` made-up card and band, `web/` screen (no build step), `testplugins/` plugins that misbehave.
+`src/Engine` the sound (no files, no screen), `src/Mixer` everything around it (card, plugins, scenes, undo, saving), `src/Auto` soundcheck, monitors, knobs, phones and recording inside the mixer, `src/Soundcheck` + `src/Levels.h` the sums (no JUCE, no clock: test with made-up bands), `src/Tape` recording, `src/Mcp` Claude Desktop's side (a second copy run with `--mcp`, JSON over stdio), `src/Claude` what it may do, `src/Plugins` finding VST3s in a separate copy of the program, `src/Server` the screen's way in, `src/Main` windows and options, `src/Pretend.h` made-up card and band, `web/` screen (no build step), `testplugins/` plugins that misbehave, and a pretend WaveShell.
 
 ## Traps
 - `Engine::process` runs on the audio thread: no locks, waiting or allocating. Shape changes go through `Mixer::change`, which hands over a new `Graph`.
 - `slot->hold` before touching a plugin's settings or layout while the sound is running.
+- `Server` calls `Mixer::tryFirst` before `addPlugin`, `retryPlugin` and Claude's `add_plugin`: a separate copy of the program (`src/Trial`) opens the plugin first. Saved mixes and chains skip it and rely on `opening.txt`.
+- `cmake/juce-waves.cmake` patches JUCE as it's downloaded, so WaveShell opens the right plugin. A local copy of JUCE (`FETCHCONTENT_SOURCE_DIR_JUCE`) misses it. Take it out at JUCE 9.0.2 or later.
 - Plugins open and close on the message thread only. Anything that might hold the last of one (an undo) goes in `gone` for the timer.
 - A crashed plugin is never closed or asked anything again; `Slot::~Slot` leaks it on purpose.
 - Call `getAvailableDeviceTypes()` before choosing a card, or nothing opens the second time the program runs.

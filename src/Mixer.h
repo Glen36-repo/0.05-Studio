@@ -31,6 +31,11 @@ public:
     juce::String phoneSet (const juce::String& key, const juce::var& body);
     std::function<int (bool)> phones;                    // opens or closes the way in for phones, returns its port
 
+    // Before a plugin is added or tried again: opens it in a separate copy of the program, once each time the mixer runs.
+    // Any thread but the message thread, as it takes a few seconds. Returns what went wrong, or nothing.
+    juce::String tryFirst (const juce::var& what, const std::function<bool()>& stop);
+    static void fit (Slot&, const Strip&);
+
     static juce::var fail (const juce::String& why);
 
 private:
@@ -57,7 +62,6 @@ private:
     // changing things
     void change (const juce::StringArray& strips, const std::function<void (Graph&)>&);   // those strips go quiet for a moment
     SlotPtr makeSlot (const juce::PluginDescription&, const Strip&, const juce::MemoryBlock* settings, juce::String& error);
-    void fit (Slot&, const Strip&);
     void putState (const SlotPtr&, const Strip&, const juce::MemoryBlock&);
     double measure (const SlotPtr&, const Strip&);
     juce::String reviveSlot (const SlotPtr&, const Strip&);           // returns what went wrong, or nothing
@@ -146,6 +150,7 @@ private:
     std::atomic<bool> cardLost { false };
     std::vector<double> taps;
     juce::String note;                                   // something to tell Glen, shown once
+    juce::StringArray tried;                             // plugins that opened fine in a separate copy
     juce::String crashedOpening;                         // the plugin that was opening when the program last died
     int nextId = 1;
 };

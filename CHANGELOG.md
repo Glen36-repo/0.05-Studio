@@ -1,5 +1,10 @@
 # Changes
 
+## 0.3.2
+Waves plugins crashed the mixer when they were added (26/12/2026).
+- WaveShell changes the order of its list while it's being opened, and JUCE then opened the wrong entry. JUCE's own fix is now in our build (`cmake/juce-waves.cmake`). Checked with a pretend shell, not with Waves itself.
+- Every plugin is opened in a separate copy of the program first, the first time it's added or tried again after the mixer opens. If it crashes there, you get a message and the mix carries on. Each try is noted in `plugin-tries.txt`, beside the saved mix.
+
 ## 0.3.1
 Fixes from a read through all of it (26/12/2026).
 - **Claude, with the sound on**: 6 dB in 10 seconds now holds however it's asked. Before, waiting out the clock, or turning up a channel, its group and Main together, got round it. An unmute fades in over 4 seconds. Undo and a scene switch fade up over 10 seconds anything that rises a long way. Nothing is refused, and plugins and big knobs have no limit.
