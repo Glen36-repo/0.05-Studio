@@ -1,5 +1,8 @@
 # Changes
 
+## 0.4.2
+- The installer connects newer versions of the Claude app too. They keep their settings in a different folder (`Claude-Data`), so 0.4.1 never showed up in Claude on the studio PC.
+
 ## 0.4.1
 - The program's file is stamped with the right version. It still said 0.2.0, which would have put the wrong version in crash reports.
 

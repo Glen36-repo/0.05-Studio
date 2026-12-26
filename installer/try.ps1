@@ -3,16 +3,21 @@ param([Parameter(Mandatory)] [string] $Setup)
 $ErrorActionPreference = "Stop"
 $app = Join-Path $env:ProgramFiles "0.05 Studio Mix Live"
 $exe = Join-Path $app "0.05 Studio Mix Live.exe"
-$claude = Join-Path $env:APPDATA "Claude\claude_desktop_config.json"
-New-Item -ItemType Directory -Force (Split-Path $claude) | Out-Null
-'{"mcpServers": {"dmx-suite": {"command": "keep me"}}, "other": 1}' | Set-Content $claude
+# where the Claude app has kept its settings: the old place, and a newer one
+$claudes = (Join-Path $env:APPDATA "Claude\claude_desktop_config.json"), (Join-Path $env:LOCALAPPDATA "Claude-Data\claude_test\claude_desktop_config.json")
+foreach ($f in $claudes) {
+  New-Item -ItemType Directory -Force (Split-Path $f) | Out-Null
+  '{"mcpServers": {"dmx-suite": {"command": "keep me"}}, "other": 1}' | Set-Content $f
+}
 
 $p = Start-Process $Setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=$env:TEMP\studio-setup.log" -Wait -PassThru
 if ($p.ExitCode -ne 0) { throw "install failed ($($p.ExitCode))" }
 if (-not (Test-Path $exe)) { throw "the program is missing" }
 if (-not (Get-NetFirewallRule -DisplayName "0.05 Studio Mix Live" -ErrorAction SilentlyContinue)) { throw "no firewall rule for the phones" }
-$c = Get-Content $claude -Raw | ConvertFrom-Json
-if ($c.mcpServers.'0.05-studio-mix'.command -ne $exe -or $c.mcpServers.'dmx-suite'.command -ne "keep me" -or $c.other -ne 1) { throw "Claude's settings are wrong" }
+foreach ($f in $claudes) {
+  $c = Get-Content $f -Raw | ConvertFrom-Json
+  if ($c.mcpServers.'0.05-studio-mix'.command -ne $exe -or $c.mcpServers.'dmx-suite'.command -ne "keep me" -or $c.other -ne 1) { throw "Claude's settings are wrong in $f" }
+}
 Get-Content "$env:TEMP\studio-setup.log" | Select-String "WebView2 is" | Select-Object -First 1
 Write-Host "Installed"
 
@@ -42,5 +47,5 @@ $p = Start-Process (Join-Path $app "unins000.exe") -ArgumentList "/VERYSILENT", 
 Start-Sleep 3
 if (Test-Path $exe) { throw "uninstall left the program behind" }
 if (Get-NetFirewallRule -DisplayName "0.05 Studio Mix Live" -ErrorAction SilentlyContinue) { throw "uninstall left the firewall rule" }
-if ((Get-Content $claude -Raw | ConvertFrom-Json).mcpServers.'0.05-studio-mix') { throw "uninstall left Claude's entry" }
+foreach ($f in $claudes) { if ((Get-Content $f -Raw | ConvertFrom-Json).mcpServers.'0.05-studio-mix') { throw "uninstall left Claude's entry in $f" } }
 Write-Host "Uninstalled cleanly"

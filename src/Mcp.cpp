@@ -135,13 +135,15 @@ int mcp::run (const File& folder, int port)
 
 int mcp::setUp (bool remove)
 {
-    // the standard Claude app, and the Microsoft Store one
+    // the standard Claude app, the Microsoft Store one, and newer ones that keep their settings in Claude-Data
     juce::Array<File> found;
     const auto standard = File::getSpecialLocation (File::userApplicationDataDirectory).getChildFile ("Claude/claude_desktop_config.json");
     if (standard.existsAsFile()) found.add (standard);
    #if JUCE_WINDOWS
     for (auto& d : File::getSpecialLocation (File::windowsLocalAppData).getChildFile ("Packages").findChildFiles (File::findDirectories, false, "Claude_*"))
         if (const auto f = d.getChildFile ("LocalCache/Roaming/Claude/claude_desktop_config.json"); f.existsAsFile()) found.add (f);
+    for (auto& d : File::getSpecialLocation (File::windowsLocalAppData).getChildFile ("Claude-Data").findChildFiles (File::findDirectories, false, "claude_*"))
+        found.add (d.getChildFile ("claude_desktop_config.json"));
    #endif
     if (found.isEmpty() && standard.getParentDirectory().isDirectory()) found.add (standard);
 
