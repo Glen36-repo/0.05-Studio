@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 file(STRINGS VERSION APP_VERSION)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS VERSION)
 project(StudioMix VERSION ${APP_VERSION} LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -8,7 +9,7 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 # Pinned. Point FETCHCONTENT_SOURCE_DIR_<NAME> at a local copy to build without downloading.
 include(FetchContent)
 FetchContent_Declare(juce GIT_REPOSITORY https://github.com/juce-framework/JUCE GIT_TAG 8.0.10 GIT_SHALLOW TRUE
-  PATCH_COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/cmake/juce-waves.cmake)
+  PATCH_COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/cmake/juce-fixes.cmake)
 FetchContent_Declare(httplib GIT_REPOSITORY https://github.com/yhirose/cpp-httplib GIT_TAG v0.72.0 GIT_SHALLOW TRUE)
 set(HTTPLIB_COMPILE OFF)
 set(HTTPLIB_USE_OPENSSL_IF_AVAILABLE OFF)

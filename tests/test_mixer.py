@@ -274,7 +274,7 @@ def test_a_plugin_that_crashed_while_opening_is_left_off(app):
 
 
 def test_a_shell_that_moves_its_list_opens_the_right_plugins(app):
-    """WaveShell does this. Before JUCE was patched, neither of these opened."""
+    """WaveShell does this, and Waves 9.92 starts itself again when asked about MIDI (a crash in our pretend one). Before JUCE was patched, neither of these opened."""
     for name in ("Shell Stereo", "Shell Kit"):
         app.ok("addPlugin", id="ch1", plugin=app.plugin(name))
     app.set(ch1__fader=0, main__fader=0)

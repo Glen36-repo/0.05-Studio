@@ -1,10 +1,33 @@
 #include "Trial.h"
 #include "Mixer.h"
+#if JUCE_WINDOWS
+ #include <windows.h>
+#endif
 using juce::File; using juce::String;
 
 namespace trial
 {
 static const char* const fine = "fine";
+
+// Straight out, without letting the plugin tidy up: Waves 9.92 crashes there, and that isn't what's being tried.
+static void end()
+{
+   #if JUCE_WINDOWS
+    TerminateProcess (GetCurrentProcess(), 0);
+   #else
+    juce::Process::terminate();
+   #endif
+}
+
+// Windows lets a program have 10,000 graphics objects. Past that nothing can draw, and plugins crash.
+static bool greedy()
+{
+   #if JUCE_WINDOWS
+    return GetGuiResources (GetCurrentProcess(), GR_GDIOBJECTS) > 2500 || GetGuiResources (GetCurrentProcess(), GR_USEROBJECTS) > 2500;
+   #else
+    return false;
+   #endif
+}
 
 String run (const juce::PluginDescription& d, double rate, int block, const File& folder, const std::function<bool()>& stop)
 {
@@ -50,7 +73,6 @@ String run (const juce::PluginDescription& d, double rate, int block, const File
 
 void child (const File& in, const File& out)
 {
-    const auto end = [] { juce::Process::terminate(); };  // without closing the plugin: that isn't what's being tried
     juce::PluginDescription d;
     auto xml = juce::parseXML (in);
     if (xml == nullptr || ! d.loadFromXml (*xml)) { out.replaceWithText ("no: couldn't read what to try"); end(); return; }
@@ -84,6 +106,6 @@ void child (const File& in, const File& out)
     juce::MemoryBlock m;
     slot.inst->getStateInformation (m);
     out.replaceWithText ("just after opening");
-    juce::Timer::callAfterDelay (400, [out, end] { out.replaceWithText (fine); end(); });     // time for anything it left for later
+    juce::Timer::callAfterDelay (400, [out] { out.replaceWithText (greedy() ? "no: it uses up too much of what Windows needs to draw windows" : fine); end(); });     // time for anything it left for later
 }
 }

@@ -29,7 +29,7 @@ public:
         : DocumentWindow (title, juce::Colour (0xff121218), closeButton), onClose (std::move (c))
     {
         setUsingNativeTitleBar (true);
-        auto* ed = p.hasEditor() ? p.createEditorIfNeeded() : nullptr;
+        auto* ed = p.createEditorIfNeeded();      // not hasEditor() first: that opens and closes a window of its own, which some plugins mind
         if (ed == nullptr) ed = new juce::GenericAudioProcessorEditor (p);
         const bool sizes = ed->isResizable();
         setContentOwned (ed, true);

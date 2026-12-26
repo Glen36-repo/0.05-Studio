@@ -18,7 +18,7 @@ Owner: Glen (bass, sound, lights). Plain, short Australian English on screen. Th
 - `Engine::process` runs on the audio thread: no locks, waiting or allocating. Shape changes go through `Mixer::change`, which hands over a new `Graph`.
 - `slot->hold` before touching a plugin's settings or layout while the sound is running.
 - `Server` calls `Mixer::tryFirst` before `addPlugin`, `retryPlugin` and Claude's `add_plugin`: a separate copy of the program (`src/Trial`) opens the plugin first. Saved mixes and chains skip it and rely on `opening.txt`.
-- `cmake/juce-waves.cmake` patches JUCE as it's downloaded, so WaveShell opens the right plugin. A local copy of JUCE (`FETCHCONTENT_SOURCE_DIR_JUCE`) misses it. Take it out at JUCE 9.0.2 or later.
+- `cmake/juce-fixes.cmake` patches JUCE as it's downloaded, so WaveShell opens the right plugin and Waves 9.92 isn't started 2,080 times. A local copy of JUCE (`FETCHCONTENT_SOURCE_DIR_JUCE`) misses it. At JUCE 9.0.2 or later take out the first fix, not the second.
 - Plugins open and close on the message thread only. Anything that might hold the last of one (an undo) goes in `gone` for the timer.
 - A crashed plugin is never closed or asked anything again; `Slot::~Slot` leaks it on purpose.
 - Call `getAvailableDeviceTypes()` before choosing a card, or nothing opens the second time the program runs.

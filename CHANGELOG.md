@@ -1,8 +1,15 @@
 # Changes
 
+## 0.3.3
+Waves windows came up blank, and the program crashed later (26/12/2026, found on the studio PC with Waves 9.92).
+- Waves 9.92 answers a question about MIDI controls by starting itself again, and JUCE asks 2,080 times. That used up everything Windows gives a program to draw with, so the window was blank and the next plugin's window could crash the mixer. The question now goes to the part of the plugin that answers properly.
+- A plugin's window is opened once, not opened, closed and opened again.
+- The test of a new plugin also turns down one that uses up Windows' drawing objects. The test copy no longer leaves crash reports for Waves.
+- The program's file is stamped with the right version. It said 0.2.0.
+
 ## 0.3.2
 Waves plugins crashed the mixer when they were added (26/12/2026).
-- WaveShell changes the order of its list while it's being opened, and JUCE then opened the wrong entry. JUCE's own fix is now in our build (`cmake/juce-waves.cmake`). Checked with a pretend shell, not with Waves itself.
+- WaveShell changes the order of its list while it's being opened, and JUCE then opened the wrong entry. JUCE's own fix is now in our build (`cmake/juce-fixes.cmake`). Checked with a pretend shell, not with Waves itself.
 - Every plugin is opened in a separate copy of the program first, the first time it's added or tried again after the mixer opens. If it crashes there, you get a message and the mix carries on. Each try is noted in `plugin-tries.txt`, beside the saved mix.
 
 ## 0.3.1

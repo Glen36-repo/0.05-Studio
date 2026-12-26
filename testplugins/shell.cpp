@@ -1,8 +1,11 @@
 // A pretend WaveShell: one file that holds other plugins (Test Kit and Test Stereo, from the files beside it).
-// Like the real one, its list changes order once it's told which program it's in. "Shell Bad" opens for the scan,
+// Like Waves 9.92, a plugin's main part answers for its MIDI controls with the wrong thing, so asking starts it again. Here
+// that's a crash. Like the newer ones, its list changes order once it's told which program it's in. "Shell Bad" opens for the scan,
 // then takes down whatever program opens it after that.
 #include <pluginterfaces/base/ipluginbase.h>
 #include <pluginterfaces/base/funknownimpl.h>
+#include <pluginterfaces/vst/ivstcomponent.h>
+#include <pluginterfaces/vst/ivsteditcontroller.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -17,6 +20,7 @@
  #define SHOW extern "C" __attribute__ ((visibility ("default")))
 #endif
 using namespace Steinberg;
+namespace Steinberg::Vst { DEF_CLASS_IID (IComponent) DEF_CLASS_IID (IMidiMapping) }
 namespace fs = std::filesystem;
 
 static IPluginFactory* open (const char* name)
@@ -40,6 +44,35 @@ static IPluginFactory* open (const char* name)
 #endif
     return get != nullptr ? get() : nullptr;
 }
+
+static void crash() { volatile int* nowhere = nullptr; *nowhere = 1; }
+
+struct Main : Vst::IComponent
+{
+    explicit Main (Vst::IComponent* i) : in (i) {}
+    Vst::IComponent* in;
+    bool started = false;
+    tresult PLUGIN_API queryInterface (const TUID iid, void** out) override
+    {
+        const bool midi = FUnknownPrivate::iidEqual (iid, Vst::IMidiMapping::iid);
+        if (! midi && ! FUnknownPrivate::iidEqual (iid, FUnknown::iid) && ! FUnknownPrivate::iidEqual (iid, IPluginBase::iid) && ! FUnknownPrivate::iidEqual (iid, Vst::IComponent::iid)) return in->queryInterface (iid, out);
+        addRef(); *out = static_cast<IPluginBase*> (this);
+        return kResultOk;
+    }
+    uint32 PLUGIN_API addRef() override { return in->addRef(); }
+    uint32 PLUGIN_API release() override { const auto n = in->release(); if (n == 0) delete this; return n; }
+    tresult PLUGIN_API initialize (FUnknown* c) override { if (started) crash(); started = true; return in->initialize (c); }
+    tresult PLUGIN_API terminate() override { started = false; return in->terminate(); }
+    tresult PLUGIN_API getControllerClassId (TUID c) override { return in->getControllerClassId (c); }
+    tresult PLUGIN_API setIoMode (Vst::IoMode m) override { return in->setIoMode (m); }
+    int32 PLUGIN_API getBusCount (Vst::MediaType t, Vst::BusDirection d) override { return in->getBusCount (t, d); }
+    tresult PLUGIN_API getBusInfo (Vst::MediaType t, Vst::BusDirection d, int32 i, Vst::BusInfo& b) override { return in->getBusInfo (t, d, i, b); }
+    tresult PLUGIN_API getRoutingInfo (Vst::RoutingInfo& a, Vst::RoutingInfo& b) override { return in->getRoutingInfo (a, b); }
+    tresult PLUGIN_API activateBus (Vst::MediaType t, Vst::BusDirection d, int32 i, TBool s) override { return in->activateBus (t, d, i, s); }
+    tresult PLUGIN_API setActive (TBool s) override { return in->setActive (s); }
+    tresult PLUGIN_API setState (IBStream* s) override { return in->setState (s); }
+    tresult PLUGIN_API getState (IBStream* s) override { return in->getState (s); }
+};
 
 struct Shell : IPluginFactory3
 {
@@ -94,8 +127,10 @@ struct Shell : IPluginFactory3
         for (auto& o : list)
             if (std::memcmp (cid, o.info.cid, sizeof (TUID)) == 0)
             {
-                if (o.bad && told) { volatile int* nowhere = nullptr; *nowhere = 1; }
-                return o.from->createInstance (o.bad ? sounds[0].info.cid : o.info.cid, iid, out);
+                if (o.bad && told) crash();
+                const auto r = o.from->createInstance (o.bad ? sounds[0].info.cid : o.info.cid, iid, out);
+                if (r == kResultOk && FUnknownPrivate::iidEqual (iid, Vst::IComponent::iid)) *out = new Main ((Vst::IComponent*) *out);
+                return r;
             }
         return kNoInterface;
     }
