@@ -25,6 +25,11 @@ endif()
 juce_add_gui_app(StudioMix PRODUCT_NAME "0.05 Studio Mix Live" COMPANY_NAME "0.05"
   BUNDLE_ID com.zerofive.studiomix ICON_BIG "${CMAKE_SOURCE_DIR}/installer/icon.png"
   NEEDS_WEBVIEW2 ${ON_WINDOWS})
+# JUCE only makes the file's version stamp again when the icon changes, so an old one stuck in a kept build folder
+if(WIN32)
+  get_target_property(MADE StudioMix JUCE_GENERATED_SOURCES_DIRECTORY)
+  add_custom_command(OUTPUT "${MADE}/StudioMix_resources.rc" APPEND DEPENDS "${CMAKE_SOURCE_DIR}/VERSION")
+endif()
 file(GLOB WEB_FILES CONFIGURE_DEPENDS web/*)
 juce_add_binary_data(WebData HEADER_NAME WebData.h NAMESPACE web SOURCES ${WEB_FILES})
 set_target_properties(WebData PROPERTIES POSITION_INDEPENDENT_CODE ON)

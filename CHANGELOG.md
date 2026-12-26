@@ -1,5 +1,8 @@
 # Changes
 
+## 0.4.1
+- The program's file is stamped with the right version. It still said 0.2.0, which would have put the wrong version in crash reports.
+
 ## 0.4.0
 Claude can change everything in the mixer (26/12/2026, Glen's choice).
 - **New for Claude Desktop**: turning the sound on, output limits, solo, splits, inputs and outputs, adding and removing channels and monitor mixes, the sound card, big knobs, saved chains, recordings, phones, and saving over or deleting scenes. It can look at how it's all set up first.
@@ -12,7 +15,6 @@ Waves windows came up blank, and the program crashed later (26/12/2026, found on
 - Waves 9.92 answers a question about MIDI controls by starting itself again, and JUCE asks 2,080 times. That used up everything Windows gives a program to draw with, so the window was blank and the next plugin's window could crash the mixer. The question now goes to the part of the plugin that answers properly.
 - A plugin's window is opened once, not opened, closed and opened again.
 - The test of a new plugin also turns down one that uses up Windows' drawing objects. The test copy no longer leaves crash reports for Waves.
-- The program's file is stamped with the right version. It said 0.2.0.
 
 ## 0.3.2
 Waves plugins crashed the mixer when they were added (26/12/2026).
