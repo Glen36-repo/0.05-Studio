@@ -1,5 +1,6 @@
 // What Claude may do to the mix, by name, with its limits. Everything here is on the message thread.
-// Not here on purpose: turning the sound on, output limits, the sound card, patching, phones, deleting or saving over things.
+// Glen, 26/12/2026: everything on the screen, the sound and output limits included. Not here on purpose: Lock and Setup's switch, which
+// are how Glen stops Claude, and the phones' keys.
 #include "Mixer.h"
 #include "Json.h"
 using juce::String; using juce::var; using juce::Array;
@@ -108,6 +109,18 @@ var Mixer::claude (const var& request)
         return say (obj ({ { "plugin", plug->desc.name }, { "on", home->strip->name }, { "settings", out }, { "how_many_match", seen } }));
     }
 
+    if (tool == "get_setup")
+    {
+        const auto s = state();
+        auto some = [] (const var& x, std::initializer_list<const char*> keys) { auto o = obj ({}); for (auto* k : keys) if (x.hasProperty (k)) put (o, k, x[k]); return o; };
+        auto every = [&] (const var& list, std::initializer_list<const char*> keys) { Array<var> a; if (auto* l = list.getArray()) for (auto& x : *l) a.add (some (x, keys)); return var (a); };
+        const auto shape = { "id", "name", "part", "in", "stereo", "solo", "split", "knobs" };
+        const auto speaker = { "id", "name", "out", "ceiling", "split", "knobs", "mine" };
+        return say (obj ({ { "sound_is_on", s["sound"] }, { "sound_card", s["card"] }, { "channels", every (s["inputs"], shape) }, { "fx_returns", every (s["fx"], shape) }, { "main", some (s["main"], speaker) }, { "monitor_mixes", every (s["mixes"], speaker) },
+                           { "solo_output", s["soloOut"] }, { "tempo", s["bpm"] }, { "scenes", s["scenes"] }, { "saved_chains", s["chains"] }, { "recordings", s["tape"] }, { "phones_on", (int) s["phones"] > 0 }, { "finding_plugins", s["plugins"] },
+                           { "undo_would_undo", s["undo"] }, { "note", "in and out count from 0, so input 1 is 0. -1 is none. A stereo channel, Main and a pair use the next one too" } }));
+    }
+
     //---------------- stopping is always allowed
     if (tool == "stop_sound") { act (obj ({ { "do", "stop" } })); tell ("turned the sound off"); return say ("The sound is off"); }
 
@@ -115,7 +128,7 @@ var Mixer::claude (const var& request)
     if (! claudeMay) return fail ("Glen has set Claude to look only, in Setup");
     if (locked) return fail ("The mixer is locked. Glen can unlock it at the top right");
     const bool checking = check != nullptr && check->state == Soundcheck::running;
-    if (checking && tool != "soundcheck" && tool != "record") return fail ("A soundcheck is running. Wait for it to finish, or stop it");
+    if (checking && tool != "soundcheck" && tool != "record" && ! (tool == "do_action" && w["action"].toString() == "check")) return fail ("A soundcheck is running. Wait for it to finish, or stop it");
     // ---- louder, with the sound on (Glen, 26/12/2026: nothing is refused, as it's only ever the rehearsal room)
     // set_mix: 6 dB in any ten seconds for each way to a speaker, so a channel, its group and Main share one allowance.
     // Unmuting, Undo and a scene fade up instead of jumping. Plugins and big knobs have no limit.
@@ -142,6 +155,7 @@ var Mixer::claude (const var& request)
             return rose (at) + most;
         }
         const int i = p[2].getIntValue();
+        if (p[1] == "lane") return rose (at) + own (*s) + main;
         if (p[1] == "send") return rose (at) + rose (s->id + "/trim") + (i >= 0 && i < (int) g.mixes.size() ? rose (g.mixes[(size_t) i].strip->id + "/fader") : 0.0f);
         if (p[1] == "fx") return rose (at) + own (*s) + main + (i >= 0 && i < (int) g.fx.size() ? rose (g.fx[(size_t) i].strip->id + "/fader") + rose ("group/2") : 0.0f);
         if (s->kind == Strip::fx) for (size_t f = 0; f < g.fx.size(); ++f) if (g.fx[f].strip == s) for (auto& n : g.inputs) most = juce::jmax (most, rose (n.strip->id + "/fx/" + String ((int) f)));
@@ -202,6 +216,11 @@ var Mixer::claude (const var& request)
             {
                 const auto id = n ? n->strip->id : g.mixes[(size_t) own].strip->id;
                 if (control == "fader" || control == "mute" || control == "pan" || control == "trim") at = id + "/" + control;
+                else if (control == "solo") at = id + "/solo";
+                else if (control == "plugins off") at = id + "/dry";
+                else if (control == "split a" || control == "split b") at = id + "/lane/" + (control == "split a" ? "0" : "1");
+                else if (control == "split hz") at = id + "/hz";
+                else if (control == "limit") at = (own >= 0 && (n == nullptr || n->strip->kind != Strip::main) ? g.mixes[(size_t) own].strip->id : id) + "/ceiling";
                 else if (control == "speaker" && own >= 0) at = g.mixes[(size_t) own].strip->id + "/fader";
                 else if (control == "speaker mute" && own >= 0) at = g.mixes[(size_t) own].strip->id + "/mute";
                 else if (control == "monitor" && n) { const int m = monitor (c["monitor"]); if (m < 0) return noMonitor (c["monitor"]); at = id + "/send/" + String (m); label = " in " + g.mixes[(size_t) m].strip->name + "'s speaker"; }
@@ -211,10 +230,10 @@ var Mixer::claude (const var& request)
             auto* p = at.isEmpty() ? nullptr : param (at, lo, hi);
             if (p == nullptr) return fail (name + " has no " + control);
             const var v = c["to"];
-            const bool isMute = at.endsWith ("/mute"), isLevel = lo < -90 || at.endsWith ("/trim");
-            if (! (v.isDouble() || v.isInt() || v.isInt64() || (isMute && v.isBool())) || ! std::isfinite ((double) v)) return fail ("Give " + control + " a number" + (isMute ? " or true or false" : ""));
+            const bool isMute = at.endsWith ("/mute"), isSwitch = isMute || at.endsWith ("/solo") || at.endsWith ("/dry"), isLevel = lo < -90 || at.endsWith ("/trim");
+            if (! (v.isDouble() || v.isInt() || v.isInt64() || (isSwitch && v.isBool())) || ! std::isfinite ((double) v)) return fail ("Give " + control + " a number" + (isSwitch ? " or true or false" : ""));
             const float now = after.count (at) ? after[at] : p->get();
-            float to = juce::jlimit (lo, isLevel ? 6.0f : hi, isMute ? ((bool) v ? 1.0f : 0.0f) : (float) (double) v);
+            float to = juce::jlimit (lo, isLevel ? 6.0f : hi, isSwitch ? ((bool) v ? 1.0f : 0.0f) : (float) (double) v);
             String note;
             float glide = 0.6f;
             if (isLevel && to > now && soundIsOn())
@@ -230,7 +249,7 @@ var Mixer::claude (const var& request)
             moves.add (obj ({ { "at", at }, { "to", to }, { "glide", glide } }));
             const auto target = strip (at.upToFirstOccurrenceOf ("/", false, false));
             const auto who = target == nullptr ? name + " group" : target->kind == Strip::mix ? target->name + "'s speaker" : target->name;
-            const auto text = who + label + (isMute ? (to > 0.5f ? " muted" : " unmuted") : at.endsWith ("/pan") ? " pan " + String (now, 2) + " to " + String (to, 2) : (at.endsWith ("/trim") ? " trim " : " ") + db (now) + " to " + db (to));
+            const auto text = who + label + (isMute ? (to > 0.5f ? " muted" : " unmuted") : isSwitch ? " " + control + (to > 0.5f ? " on" : " off") : at.endsWith ("/hz") ? " split at " + String (juce::roundToInt (to)) + " Hz" : at.endsWith ("/pan") ? " pan " + String (now, 2) + " to " + String (to, 2) : (at.endsWith ("/trim") ? String (" trim ") : at.endsWith ("/ceiling") ? String (" limit ") : at.contains ("/lane/") ? " " + control + " " : String (" ")) + db (now) + " to " + db (to));
             short_.add (text);
             did.add (note.isEmpty() ? text : text + ". " + note);
         }
@@ -343,7 +362,7 @@ var Mixer::claude (const var& request)
     if (tool == "save_scene")
     {
         const auto name = w["name"].toString().trim().substring (0, 18);
-        if (sceneId (name).isNotEmpty()) return fail ("There's already a scene called " + name + ". Glen can save over it on the screen, or pick another name");
+        if (sceneId (name).isNotEmpty()) return fail ("There's already a scene called " + name + ". do_action saveScene saves over it, or pick another name");
         return pass (act (obj ({ { "do", "saveScene" }, { "name", name } })), "saved the mix as " + name);
     }
     if (tool == "soundcheck")
@@ -356,6 +375,64 @@ var Mixer::claude (const var& request)
     {
         const bool on = w["to"].toString() != "stop";
         return pass (act (obj ({ { "do", "record" }, { "on", on }, { "name", w["name"] } })), on ? "started recording" : "stopped recording");
+    }
+    if (tool == "turn_sound_on") return pass (act (obj ({ { "do", "sound" }, { "on", true } })), "turned the sound on");
+    if (tool == "do_action")                             // the rest of what the screen can do, by the screen's own names for it
+    {
+        const String what = w["action"], who = w["who"].toString().trim();
+        // what "who" is: a strip, a scene, a plugin or recording by id, or nothing
+        static const std::map<String, char> can {
+            { "addChannel", '-' }, { "addMix", '-' }, { "edit", 's' }, { "remove", 's' }, { "move", 's' }, { "copyMix", 'm' }, { "mine", 'm' }, { "soloOut", '-' }, { "card", '-' }, { "tone", '-' }, { "tempo", '-' }, { "clearLate", '-' },
+            { "saveScene", 'c' }, { "editScene", 'c' }, { "deleteScene", 'c' }, { "movePlugin", 'i' }, { "openPlugin", 'i' }, { "retryPlugin", 'i' }, { "measure", 's' }, { "split", 's' }, { "ab", 's' }, { "setKnob", 's' },
+            { "copyChain", 's' }, { "loadChain", 's' }, { "saveChain", 's' }, { "deleteChain", '-' }, { "scan", '-' }, { "stopScan", '-' }, { "bringUp", '-' }, { "learn", '-' }, { "analyse", '-' }, { "fix", 'i' }, { "keep", 'i' }, { "clearFinds", '-' },
+            { "check", 'i' }, { "closeCheck", '-' }, { "play", 'i' }, { "stopPlay", '-' }, { "seek", '-' }, { "deleteTake", 'i' }, { "phones", '-' }, { "newKey", 'm' } };
+        const auto it = can.find (what);
+        if (it == can.end()) return fail ("No action called " + what);
+        if (checking && what != "check") return fail ("A soundcheck is running. Wait for it to finish, or stop it");
+        const bool speaker = it->second == 'm' || (bool) w["monitor"];
+        auto stripId = [&] (const String& name) -> String
+        {
+            if (! speaker) if (auto* n = channel (name)) return n->strip->id;
+            const int m = monitor (name);
+            return m >= 0 ? g.mixes[(size_t) m].strip->id : String();
+        };
+        auto ask = w["with"].isObject() ? w["with"].clone() : obj ({});
+        String id = who, called = who;
+        if (it->second == 's' || it->second == 'm') { id = stripId (who); if (id.isEmpty()) return speaker ? noMonitor (who) : noChannel (who); called = strip (id)->name + (strip (id)->kind == Strip::mix ? "'s mix" : ""); }
+        if (it->second == 'c') { id = sceneId (who); if (id.isEmpty()) return noScene (who); }
+        if (it->second == 'i') if (Node* n = nullptr; auto p = slot (who, &n)) called = p->desc.name + " on " + n->strip->name;
+        put (ask, "do", what); put (ask, "id", id);
+        for (auto* k : { "to", "strip" })                // other channels are given by name too
+            if ((what == "copyMix" && String (k) == "to") || (what == "copyChain" && String (k) == "to") || (what == "mine" && String (k) == "strip"))
+            {
+                const String name = ask[k];
+                auto* n = what == "copyMix" ? nullptr : channel (name);
+                const int m = what == "mine" ? -1 : monitor (name);
+                if (n == nullptr && m < 0) return what == "copyMix" ? noMonitor (name) : noChannel (name);
+                put (ask, k, n ? n->strip->id : g.mixes[(size_t) m].strip->id);
+            }
+        if (auto* t = ask["ticks"].getArray())
+            for (auto& x : *t) { auto* n = channel (x["strip"]); if (n == nullptr) return noChannel (x["strip"]); put (x, "strip", n->strip->id); }
+        if (what == "tempo")
+        {
+            const double bpm = ask["bpm"];
+            if (! std::isfinite (bpm) || bpm < 40 || bpm > 240) return fail ("The tempo is from 40 to 240");
+            engine.bpm = bpm; dirty = true; ++rev;
+            tell ("set the tempo to " + String (bpm, 1));
+            return say ("The tempo is " + String (bpm, 1));
+        }
+        const auto was = levelsNow();
+        const auto a = act (ask);
+        if (! (bool) a["ok"]) return a;
+        static const std::map<String, const char*> words {
+            { "addChannel", "added a channel" }, { "addMix", "added a monitor mix" }, { "edit", "changed the setup of" }, { "remove", "removed" }, { "move", "moved" }, { "copyMix", "copied" }, { "mine", "changed whose channels are in" }, { "soloOut", "changed the solo output" },
+            { "card", "changed the sound card. The sound is off" }, { "tone", "played a tone" }, { "clearLate", "cleared the dropouts" }, { "saveScene", "saved over the scene" }, { "editScene", "changed the scene" }, { "deleteScene", "deleted the scene" }, { "movePlugin", "moved" },
+            { "openPlugin", "opened" }, { "retryPlugin", "tried again" }, { "measure", "measured the delay on" }, { "split", "changed the split on" }, { "ab", "swapped A and B on" }, { "setKnob", "set up a big knob on" }, { "copyChain", "copied the plugins from" },
+            { "loadChain", "loaded saved plugins on" }, { "saveChain", "saved the plugins from" }, { "deleteChain", "deleted a saved chain" }, { "scan", "started finding plugins" }, { "stopScan", "stopped finding plugins" }, { "bringUp", "brought up the faders that were down" },
+            { "learn", "learned the targets" }, { "analyse", "analysed the balance" }, { "fix", "fixed a balance problem" }, { "keep", "kept a balance as it is" }, { "clearFinds", "cleared the analysis" }, { "check", "pressed a soundcheck button" }, { "closeCheck", "closed the soundcheck" },
+            { "play", "played a recording" }, { "stopPlay", "stopped the recording" }, { "seek", "skipped in the recording" }, { "deleteTake", "deleted the recording" }, { "phones", "changed whether phones can get in" }, { "newKey", "made a new phone key for" } };
+        const bool names = it->second != '-' && ! juce::StringArray { "fix", "keep", "check", "play" }.contains (what);
+        return pass (a, String (words.at (what)) + (names ? " " + called : String()) + soften (was));
     }
     if (tool == "undo")
     {

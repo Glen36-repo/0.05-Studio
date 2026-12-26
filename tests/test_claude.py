@@ -60,7 +60,7 @@ def moves(*m):
 
 def test_it_speaks_the_language(app, claude):  # noqa: F811
     tools = {t["name"]: t for t in claude.ask("tools/list")["result"]["tools"]}
-    assert len(tools) == 21 and tools["set_mix"]["inputSchema"]["required"] == ["changes"] and tools["get_mix"]["annotations"]["readOnlyHint"] and not tools["set_mix"]["annotations"]["readOnlyHint"]
+    assert len(tools) == 24 and tools["set_mix"]["inputSchema"]["required"] == ["changes"] and tools["get_mix"]["annotations"]["readOnlyHint"] and not tools["set_mix"]["annotations"]["readOnlyHint"]
     assert claude.ask("ping")["result"] == {}
     assert claude.ask("resources/list")["error"]["code"] == -32601
     assert claude.ask("tools/call", name="format_disk", arguments={})["error"]["code"] == -32602
@@ -102,18 +102,58 @@ def test_louder_goes_up_a_bit_at_a_time_and_quieter_goes_straight_there(app, cla
     assert app.state()["mixes"][0]["fader"] == 0
 
 
-def test_it_can_stop_the_sound_but_never_start_it(app, claude):  # noqa: F811
+def test_it_can_turn_the_sound_on_and_off_but_not_past_the_lock(app, claude):  # noqa: F811
     app.ok("sound", on=True)
     app.ok("lock", on=True)
     assert "locked" in claude.no("set_mix", changes=moves(("BASS", "fader", -20)))
     claude.ok("stop_sound")
     assert not app.state()["sound"]
+    assert "locked" in claude.no("turn_sound_on") and "locked" in claude.no("do_action", action="addChannel", **{"with": {"name": "KEYS"}})
     app.ok("lock", on=False)
-    for t in ("sound", "turn_sound_on", "card", "phones"):
-        assert "error" in claude.ask("tools/call", name=t, arguments={"on": True})
-    for control in ("ceiling", "out", "sound", "solo"):
-        claude.no("set_mix", changes=moves(("MAIN", control, 0)))
+    for a in ("lock", "claude", "sound", "undo", "goScene", "addPlugin", "nonsense"):
+        assert "No action" in claude.no("do_action", action=a, **{"with": {"on": False}})
     assert not app.state()["sound"]
+    claude.ok("turn_sound_on")
+    assert app.state()["sound"] and app.state()["claude"]["said"] == "turned the sound on"
+
+
+def test_it_changes_the_setup(app, claude):  # noqa: F811
+    def do(action, who="", monitor=False, **w):
+        return claude.ok("do_action", action=action, who=who, monitor=monitor, **{"with": w})
+    claude.ok("set_mix", changes=moves(("MAIN", "limit", -6), ("BASS", "solo", True), ("BASS", "plugins off", True), ("STEW", "limit", -12)))
+    s = app.state()
+    assert s["main"]["ceiling"] == -6 and s["mixes"][0]["ceiling"] == -12 and app.strip("ch6")["solo"] and app.strip("ch6")["dry"]
+    claude.ok("set_mix", changes=moves(("MAIN", "limit", 5)))
+    assert app.state()["main"]["ceiling"] == -1             # never above the top of the scale
+    do("addChannel", name="KEYS")
+    do("edit", "KEYS", **{"in": 9, "part": "o"})
+    keys = [c for c in claude.ok("get_setup")["channels"] if c["name"] == "KEYS"][0]
+    assert keys["in"] == 9
+    do("edit", "STEW", monitor=True, out=5)
+    assert app.state()["mixes"][0]["out"] == 5 and app.state()["mixes"][0]["name"] == "STEW"
+    do("remove", "KEYS")
+    assert "KEYS" not in [c["name"] for c in app.state()["inputs"]]
+    claude.ok("undo")
+    assert "KEYS" in [c["name"] for c in app.state()["inputs"]]
+    do("tempo", bpm=128)
+    assert app.state()["bpm"] == 128 and "40 to 240" in claude.no("do_action", action="tempo", **{"with": {"bpm": 900}})
+    claude.ok("save_scene", name="Pub")
+    claude.ok("set_mix", changes=moves(("BASS", "fader", -20)))
+    do("saveScene", "pub")
+    assert len(app.state()["scenes"]) == 1 and claude.ok("preview_scene", scene="Pub") == []
+    do("editScene", "Pub", ticks=[{"strip": "BASS", "col": "fader", "on": False}])
+    assert app.state()["scenes"][0]["ticks"]["ch6"]["fader"] is False
+    do("deleteScene", "Pub")
+    assert app.state()["scenes"] == [] and "No scene" in claude.no("do_action", action="deleteScene", who="Pub")
+    assert '"key"' not in json.dumps(claude.ok("get_setup"))    # phones' keys stay on the screen
+    for bad in ({"action": "edit", "who": "TUBA"}, {"action": "copyMix", "who": "STEW", "with": {"to": "Bob"}}, {"action": "movePlugin", "who": "p999"}, {"action": "remove", "who": "MAIN"}, {}):
+        claude.no("do_action", **bad)
+
+
+def test_what_it_does_to_the_card_leaves_the_sound_off(app, claude):  # noqa: F811
+    claude.ok("turn_sound_on")
+    claude.ok("do_action", action="card", **{"with": {"buffer": 128}})
+    assert not app.state()["sound"] and app.state()["card"]["buffer"] == 128
 
 
 def test_look_only(app, claude):  # noqa: F811

@@ -1,5 +1,12 @@
 # Changes
 
+## 0.4.0
+Claude can change everything in the mixer (26/12/2026, Glen's choice).
+- **New for Claude Desktop**: turning the sound on, output limits, solo, splits, inputs and outputs, adding and removing channels and monitor mixes, the sound card, big knobs, saved chains, recordings, phones, and saving over or deleting scenes. It can look at how it's all set up first.
+- Still there: levels go up 6 dB at most in 10 seconds with the sound on, no limit goes over -1, and Lock and Setup's switch stop Claude. It can't undo either of those, or see the phones' keys.
+- Claude is told to turn the sound on, or delete anything, only when asked.
+- Not in this one: the Studio 192's own mixer.
+
 ## 0.3.3
 Waves windows came up blank, and the program crashed later (26/12/2026, found on the studio PC with Waves 9.92).
 - Waves 9.92 answers a question about MIDI controls by starting itself again, and JUCE asks 2,080 times. That used up everything Windows gives a program to draw with, so the window was blank and the next plugin's window could crash the mixer. The question now goes to the part of the plugin that answers properly.

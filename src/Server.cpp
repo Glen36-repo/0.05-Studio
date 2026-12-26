@@ -90,6 +90,12 @@ Server::Server (Mixer& m, int port, juce::File folder) : mixer (m)
         }
         if (w["tool"].toString() == "add_plugin" && ! mixer.isLocked())
             if (const auto e = mixer.tryFirst (w["with"], [] { return closing.load(); }); e.isNotEmpty()) { json (r, Mixer::fail (e)); return; }
+        if (w["tool"].toString() == "do_action" && w["with"]["action"].toString() == "retryPlugin" && ! mixer.isLocked())
+        {
+            auto* o = new juce::DynamicObject();
+            o->setProperty ("id", w["with"]["who"]);
+            if (const auto e = mixer.tryFirst (var (o), [] { return closing.load(); }); e.isNotEmpty()) { json (r, Mixer::fail (e)); return; }
+        }
         json (r, w.isObject() ? onMessageThread ([this, w] { return mixer.claude (w); }) : Mixer::fail ("Didn't understand that"));
     });
     http.Get ("/(.*)", [this, folder] (auto& q, auto& r)

@@ -10,7 +10,7 @@ WIN = sys.platform == "win32"
 
 
 class App:
-    def __init__(self, data, port=8791, extra=(), window=False):
+    def __init__(self, data, port=int(os.environ.get("STUDIO_TEST_PORT", 8791)), extra=(), window=False):
         self.window = window
         self.data, self.url, self.extra = Path(data), f"http://127.0.0.1:{port}", extra
         self.port = port
