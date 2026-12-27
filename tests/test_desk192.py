@@ -23,6 +23,8 @@ class Pretend192:
             "line": {"children": {f"ch{i}": line(i, n) for i, n in enumerate(names, 1)}}, "aux": {"children": {f"ch{i}": bus(n) for i, n in enumerate(mixes, 1)}},
             "main": {"children": {"ch1": bus("Main")}}, "mixscene": {"values": {"mix01": 0}}, "permissions": {"values": {"secret": "1234"}},
             "global": {"values": {"samplerate": "44.1 kHz", "phones1_src": 0, "phones2_src": 0.125, "spdif_src": 1}}}, "shared": {"strings": []}}
+        for i in (*range(9, 11), *range(27, 35)):                   # linked, and panned apart
+            self.tree["children"]["line"]["children"][f"ch{i}"]["values"].update(link=1, pan=(i + 1) % 2)
         self.got, self.stuck, self.quiet = [], set(), False
         self.s = socket.create_server(("127.0.0.1", 0))
         self.port = self.s.getsockname()[1]
@@ -119,6 +121,17 @@ def test_it_changes_the_192_and_puts_it_back(desk):
     c.ok("undo_192")
     assert v("line/ch1/assign_aux1") == 1 and v("line/ch29/volume") == pytest.approx(0.735) and v("line/ch2/preampgain") == 0 and v("main/ch1/mute") == 0 and v("line/ch1/comp/threshold") == 1
     assert "Nothing to undo" in c.no("undo_192")
+
+
+def test_a_linked_pair_moves_together(desk):
+    c, v = desk.claude, desk.value
+    c.ok("set_192", changes=[{"channel": "DAW 3", "control": "send", "mix": "Mix 1/2", "to": -9}, {"channel": "DAW 6", "control": "mute", "to": True}, {"channel": "DAW 1", "control": "pan", "to": 0}, {"channel": "Mic 1", "control": "mute", "to": True}])
+    assert v("line/ch29/aux1") == v("line/ch30/aux1") == pytest.approx(0.5) and v("line/ch31/mute") == v("line/ch32/mute") == 1
+    assert v("line/ch27/pan") == 0.5 and v("line/ch28/pan") == 1 and v("line/ch2/mute") == 0
+    c.ok("undo_192")
+    assert v("line/ch30/aux1") == pytest.approx(0.735) and v("line/ch31/mute") == 0 and v("line/ch27/pan") == 0
+    c.ok("set_192", changes=[{"setting": "line/ch33/mute", "to": 1}])       # by its full name, just that one
+    assert v("line/ch34/mute") == 0
 
 
 def test_louder_fades_up(desk):

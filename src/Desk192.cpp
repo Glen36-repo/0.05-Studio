@@ -215,6 +215,16 @@ static String shows (const String& key, float v)
     return String (v, 3);
 }
 
+// The other side of a linked pair. The 192 doesn't move it along by itself (tried on the real one): Universal Control sends both.
+static String partner (const Desk192::State& s, const String& key)
+{
+    const auto at = key.upToLastOccurrenceOf ("/", false, false), k = key.fromLastOccurrenceOf ("/", false, false);
+    if (! at.startsWith ("line/ch") || ! (isLevel (key) || k == "mute" || k == "solo" || k.startsWith ("assign_aux"))) return {};
+    const int n = at.fromFirstOccurrenceOf ("ch", false, false).getIntValue();
+    const auto other = "line/ch" + String (n % 2 == 1 ? n + 1 : n - 1);
+    return s.at (at + "/link") > 0.5f && s.at (other + "/link") > 0.5f && s.has (other + "/" + k) ? other + "/" + k : String();
+}
+
 // "MIC 1", "1 - Mic 1" or "line/ch1", whichever Claude used
 static String strip (const Desk192::State& s, const String& name)
 {
@@ -365,6 +375,11 @@ var Desk192::ask (const var& request, String& did)
         else return fail ("Give " + control + " true or false. Nothing was changed");
         std::erase_if (moves, [&] (auto& m) { return m.key == key; });          // the last one asked for wins
         moves.push_back ({ key, to, isLevel (key) || isGain (key) });
+        if (const auto other = partner (s, key); ! plain && other.isNotEmpty())
+        {
+            std::erase_if (moves, [&] (auto& m) { return m.key == other; });
+            moves.push_back ({ other, to, isLevel (other) });
+        }
     }
     State before, after;
     if (const auto e = change (moves, before, after); e.isNotEmpty()) return fail (e);
