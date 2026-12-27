@@ -71,8 +71,11 @@ var Mixer::claude (const var& request)
             const auto& info = mixInfo (m);
             auto sends = obj ({});
             Array<var> own;
+            const auto mon = learned["mon"][juce::Identifier (m.id)]["sends"];
+            auto kept = mon.isObject() ? obj ({}) : var();
+            for (auto& n : g.inputs) if (const auto x = mon[juce::Identifier (n.strip->id)]; x.isObject()) put (kept, n.strip->name, x["send"]);
             for (auto* n : g.all()) if (n->strip->kind == Strip::input || n->strip->kind == Strip::fx) { put (sends, n->strip->name, tidyDb (n->strip->send[i].get())); if (info.mine.contains (n->strip->id)) own.add (n->strip->name); }
-            out.add (obj ({ { "name", m.name }, { "speaker_db", tidyDb (m.fader.get()) }, { "muted", m.mute.get() > 0.5f }, { "sends_db", sends }, { "their_own", own },
+            out.add (obj ({ { "name", m.name }, { "speaker_db", tidyDb (m.fader.get()) }, { "muted", m.mute.get() > 0.5f }, { "sends_db", sends }, { "their_own", own }, { "learned_sends_db", kept },
                             { "recipe", obj ({ { "me", info.recipe.me }, { "mine", info.recipe.mine }, { "singers", info.recipe.singers }, { "guitars", info.recipe.guitars }, { "low", info.recipe.low } }) } }));
         }
         return say (out);
@@ -384,7 +387,7 @@ var Mixer::claude (const var& request)
         static const std::map<String, char> can {
             { "addChannel", '-' }, { "addMix", '-' }, { "edit", 's' }, { "remove", 's' }, { "move", 's' }, { "copyMix", 'm' }, { "mine", 'm' }, { "soloOut", '-' }, { "card", '-' }, { "tone", '-' }, { "tempo", '-' }, { "clearLate", '-' },
             { "saveScene", 'c' }, { "editScene", 'c' }, { "deleteScene", 'c' }, { "movePlugin", 'i' }, { "openPlugin", 'i' }, { "retryPlugin", 'i' }, { "measure", 's' }, { "split", 's' }, { "ab", 's' }, { "setKnob", 's' },
-            { "copyChain", 's' }, { "loadChain", 's' }, { "saveChain", 's' }, { "deleteChain", '-' }, { "scan", '-' }, { "stopScan", '-' }, { "bringUp", '-' }, { "learn", '-' }, { "analyse", '-' }, { "fix", 'i' }, { "keep", 'i' }, { "clearFinds", '-' },
+            { "copyChain", 's' }, { "loadChain", 's' }, { "saveChain", 's' }, { "deleteChain", '-' }, { "scan", '-' }, { "stopScan", '-' }, { "bringUp", '-' }, { "learn", '-' }, { "learnedSend", 'm' }, { "forgetMix", 'm' }, { "analyse", '-' }, { "fix", 'i' }, { "keep", 'i' }, { "clearFinds", '-' },
             { "check", 'i' }, { "closeCheck", '-' }, { "play", 'i' }, { "stopPlay", '-' }, { "seek", '-' }, { "deleteTake", 'i' }, { "phones", '-' }, { "newKey", 'm' }, { "startUp", '-' }, { "taping", '-' } };
         const auto it = can.find (what);
         if (it == can.end()) return fail ("No action called " + what);
@@ -403,11 +406,11 @@ var Mixer::claude (const var& request)
         if (it->second == 'i') if (Node* n = nullptr; auto p = slot (who, &n)) called = p->desc.name + " on " + n->strip->name;
         put (ask, "do", what); put (ask, "id", id);
         for (auto* k : { "to", "strip" })                // other channels are given by name too
-            if ((what == "copyMix" && String (k) == "to") || (what == "copyChain" && String (k) == "to") || (what == "mine" && String (k) == "strip"))
+            if ((what == "copyMix" && String (k) == "to") || (what == "copyChain" && String (k) == "to") || ((what == "mine" || what == "learnedSend") && String (k) == "strip"))
             {
                 const String name = ask[k];
                 auto* n = what == "copyMix" ? nullptr : channel (name);
-                const int m = what == "mine" ? -1 : monitor (name);
+                const int m = String (k) == "strip" ? -1 : monitor (name);
                 if (n == nullptr && m < 0) return what == "copyMix" ? noMonitor (name) : noChannel (name);
                 put (ask, k, n ? n->strip->id : g.mixes[(size_t) m].strip->id);
             }
@@ -429,7 +432,7 @@ var Mixer::claude (const var& request)
             { "card", "changed the sound card. The sound is off" }, { "tone", "played a tone" }, { "clearLate", "cleared the dropouts" }, { "saveScene", "saved over the scene" }, { "editScene", "changed the scene" }, { "deleteScene", "deleted the scene" }, { "movePlugin", "moved" },
             { "openPlugin", "opened" }, { "retryPlugin", "tried again" }, { "measure", "measured the delay on" }, { "split", "changed the split on" }, { "ab", "swapped A and B on" }, { "setKnob", "set up a big knob on" }, { "copyChain", "copied the plugins from" },
             { "loadChain", "loaded saved plugins on" }, { "saveChain", "saved the plugins from" }, { "deleteChain", "deleted a saved chain" }, { "scan", "started finding plugins" }, { "stopScan", "stopped finding plugins" }, { "bringUp", "brought up the faders that were down" },
-            { "learn", "learned the targets" }, { "analyse", "analysed the balance" }, { "fix", "fixed a balance problem" }, { "keep", "kept a balance as it is" }, { "clearFinds", "cleared the analysis" }, { "check", "pressed a soundcheck button" }, { "closeCheck", "closed the soundcheck" },
+            { "learn", "learned the mix" }, { "learnedSend", "touched up what was learned for" }, { "forgetMix", "forgot what was learned for" }, { "analyse", "analysed the balance" }, { "fix", "fixed a balance problem" }, { "keep", "kept a balance as it is" }, { "clearFinds", "cleared the analysis" }, { "check", "pressed a soundcheck button" }, { "closeCheck", "closed the soundcheck" },
             { "play", "played a recording" }, { "stopPlay", "stopped the recording" }, { "seek", "skipped in the recording" }, { "deleteTake", "deleted the recording" }, { "phones", "changed whether phones can get in" }, { "newKey", "made a new phone key for" }, { "startUp", "changed whether the mixer opens with Windows" }, { "taping", "changed what gets recorded, or where" } };
         const bool names = it->second != '-' && ! juce::StringArray { "fix", "keep", "check", "play" }.contains (what);
         return pass (a, String (words.at (what)) + (names ? " " + called : String()) + soften (was));

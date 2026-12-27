@@ -387,6 +387,50 @@ def test_learn_analyse_fix_and_keep(app):
     assert app.strip("ch3")["target"] == pytest.approx(was - 3, abs=0.7)
 
 
+def test_learn_keeps_the_monitors_and_a_soundcheck_goes_back_to_them(app):
+    stew, chris = (m["id"] for m in app.state()["mixes"][:2])
+    sends = lambda i: app.strip(i)["sends"]  # noqa: E731
+    learned = lambda: app.state()["learned"]  # noqa: E731
+    assert learned() == {"was": {}, "mon": {}} and "Nothing" in app.do("learnedSend", id=stew, strip="ch1", to=-3)["error"]
+    app.set(**UP, ch1__send__0=-8, ch6__send__0=-14)
+    r = {}
+    assert app.wait(lambda: r.update(app.do("learn")) or r["ok"], 40)
+    assert "Monitors: " + app.state()["mixes"][0]["name"] + "." in r["note"]
+    mon = learned()["mon"]
+    assert list(mon) == [stew] and mon[stew]["sends"]["ch1"]["send"] == mon[stew]["sends"]["ch1"]["was"] == -8 and mon[stew]["sends"]["ch3"]["send"] == -100
+    # touching it up moves nothing now, and goes back
+    app.ok("learnedSend", id=stew, strip="ch6", to=-20)
+    app.ok("learnedSend", id=stew, strip="ch6", back=True)
+    assert learned()["mon"][stew]["sends"]["ch6"]["send"] == -14
+    app.ok("learnedSend", id=stew, strip="ch6", to=-11)
+    was = app.strip("ch3")["target"]
+    app.ok("target", id="ch3", to=was + 2)
+    app.ok("target", id="ch3", back=True)
+    assert app.strip("ch3")["target"] == pytest.approx(was) == learned()["was"]["ch3"] and sends("ch6")[0] == -14
+    for bad in ({"id": "ch1", "strip": "ch6", "to": 0}, {"id": stew, "strip": "nope", "to": 0}, {"id": stew}, {"id": chris, "strip": "ch1", "to": 0}):
+        assert not app.do("learnedSend", **bad)["ok"], bad
+    # it's kept with the scene, and in the file
+    app.ok("saveScene", name="Pub")
+    kept = learned()
+    app.ok("forgetMix", id=stew)
+    assert learned()["mon"] == {}
+    app.ok("undo")
+    assert learned() == kept
+    app.ok("forgetMix", id=stew)
+    app.ok("goScene", id=app.state()["sceneNow"])
+    assert learned()["mon"] == {}                                   # touching up is saved in the scene that's in use, like the targets
+    while learned() != kept:
+        app.ok("undo")
+    # quieter on the day: he still hears himself as loud as he liked it
+    app.set(ch1__trim=-4)
+    app.ok("startCheck", steps=False, monitors=True)
+    assert app.wait(lambda: app.meters()["check"]["state"] != "running", 90) and app.meters()["check"]["state"] == "locked", app.meters()["check"]
+    assert app.wait(lambda: abs(sends("ch1")[0] + 4) < 1.2 and abs(sends("ch6")[0] + 11) < 1.2, 8), (sends("ch1"), sends("ch6"))
+    assert sends("ch3")[0] == -100 and sends("ch2")[1] > -60       # off stays off, and Chris's came from the recipe
+    app.ok("undo")
+    assert app.wait(lambda: abs(sends("ch1")[0] + 8) < 0.1 and sends("ch2")[1] == -100, 5)
+
+
 def test_moving_a_fader_by_hand_or_stop_ends_its_part_in_auto(app):
     app.set(**UP)
     app.ok("startCheck", steps=True, monitors=False)

@@ -464,3 +464,11 @@ vector<std::pair<string, float>> monitorMix (const vector<Source>& src, const Re
     for (auto& [id, v] : out) v = std::clamp (v + shift, -60.0f, 6.0f);
     return out;
 }
+
+float learnedSend (float send, std::optional<float> levelThen, std::optional<float> levelNow)
+{
+    if (send <= -60 || ! levelThen || ! levelNow) return send;
+    // Someone holding back at soundcheck isn't turned up without limit: 6 dB over what was learned, and never over +6.
+    const float by = std::min (*levelThen - *levelNow, 6.0f);
+    return std::clamp (send + by, -60.0f, std::max (6.0f, send));
+}

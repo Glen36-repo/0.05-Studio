@@ -101,3 +101,5 @@ Balance analyse (std::vector<Heard>, double frameSecs);
 struct Recipe { float me = 6, mine = 3, singers = -4, guitars = -3, low = -5; };
 struct Source { std::string id; char kind; bool mine; std::optional<float> level; };
 std::vector<std::pair<std::string, float>> monitorMix (const std::vector<Source>&, const Recipe&);
+// A send from a mix that was learned: as loud in the speaker as it was then, whatever the part sends now.
+float learnedSend (float send, std::optional<float> levelThen, std::optional<float> levelNow);

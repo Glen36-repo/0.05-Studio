@@ -123,6 +123,11 @@ int main()
       CHECK (m.size() == 5 && ! in.count ("drums")); CHECK (std::abs (in["chris"] - in["jamie"]) < 0.01f); CHECK (std::abs (in["stew"] - in["gtr"] - 9) < 0.01f); CHECK (std::abs (toDb (total) + 20) < 0.01f); }
     { auto m = monitorMix ({ { "a", 'v', true, -50.0f } }, {}); CHECK (m[0].second == 6); CHECK (monitorMix ({}, {}).empty()); }          // a whisper can't be turned up without limit
 
+    // a monitor that was learned
+    CHECK (learnedSend (-10, -20.0f, -20.0f) == -10); CHECK (learnedSend (-10, -20.0f, -24.0f) == -6); CHECK (learnedSend (-10, -20.0f, -12.0f) == -18);
+    CHECK (learnedSend (-10, -20.0f, -50.0f) == -4); CHECK (learnedSend (3, -20.0f, -30.0f) == 6); CHECK (learnedSend (-100, -20.0f, -30.0f) == -100);      // 6 dB up at most, never over +6, and off stays off
+    CHECK (learnedSend (-10, {}, -30.0f) == -10); CHECK (learnedSend (-10, -30.0f, {}) == -10); CHECK (learnedSend (-55, -30.0f, -10.0f) == -60);
+
     std::cout << ran - bad << " of " << ran << " checks passed\n";
     return bad ? 1 : 0;
 }
