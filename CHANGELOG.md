@@ -1,5 +1,10 @@
 # Changes
 
+## 0.8.1
+**No key for updates, and the code is open** (Glen, 27/12/2026).
+- The code is public on GitHub, so updates need no key and Setup no longer asks for one. It looks once, 15 seconds after it opens, or when you press Look for updates. 0.8.0 can't update to this without a key, so install this one by hand.
+- It's free and open source under the AGPLv3. LICENSE and THIRD-PARTY.txt are installed with it, and Setup and the phone page say where the code is.
+
 ## 0.8.0
 **Updates from inside the program** (Glen, 27/12/2026).
 - It looks on GitHub 15 seconds after it opens. If there's a newer version, Setup gets a dot and an Update button. It only installs when Glen presses it, with the sound off and nothing recording. It downloads, checks the file is the one GitHub lists, asks for the usual Yes to Windows, then closes and opens again. If the answer is No, nothing changes.

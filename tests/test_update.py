@@ -8,7 +8,6 @@ import pytest
 from test_claude import Claude
 from test_mixer import WIN, App
 
-KEY = "github_pat_pretend_0123456789"
 SETUP = b"not really an installer" * 9000
 
 
@@ -25,8 +24,6 @@ def github(monkeypatch, tmp_path):
             where = f"http://127.0.0.1:{s.server_port}"
             if self.path == "/file":
                 return self.answer(200, SETUP)
-            if auth != f"Bearer {KEY}":
-                return self.answer(401, b"")
             if s.status != 200:
                 return self.answer(s.status, b"")
             if self.path == "/asset":
@@ -64,21 +61,18 @@ def mixer(github, tmp_path):
     a.kill()
 
 
-def test_the_key_is_kept_once_github_takes_it(mixer, github):
+def test_it_looks_with_no_key(mixer, github):
     a = mixer
     u = a.state()["update"]
-    assert u["on"] and not u["hasKey"] and "key" in a.do("updateCheck")["error"]
-    assert "doesn't look like" in a.do("updateKey", key="hello")["error"] and github.asked == []
-    assert "doesn't accept" in a.do("updateKey", key=KEY[:-1] + "8")["error"] and not a.state()["update"]["hasKey"]
-    github.status = 404
-    assert "can't see Studio" in a.do("updateKey", key=KEY)["error"] and not a.state()["update"]["hasKey"]
+    assert u["on"] and not u["looked"] and github.asked == []
+    for status, says in ((404, "can't find"), (403, "too often"), (500, "answered 500")):
+        github.status = status
+        assert says in a.do("updateCheck")["error"] and not a.state()["update"]["looked"]
     github.status = 200
-    a.ok("updateKey", key=f" {KEY}\n")
+    a.ok("updateCheck")
     u = a.state()["update"]
-    assert u["hasKey"] and u["found"] == "99.0.0" and KEY not in json.dumps(a.state())
-    if WIN:
-        assert KEY.encode() not in (a.data.parent / "local" / "0.05" / "github.key").read_bytes()
-    assert not any(KEY.encode() in f.read_bytes() for f in a.data.rglob("*") if f.is_file())
+    assert u["looked"] and u["found"] == "99.0.0" and u["text"] == ""
+    assert {k for _, k in github.asked} == {None}
 
 
 def test_only_a_newer_finished_release_counts(mixer, github):
@@ -86,18 +80,16 @@ def test_only_a_newer_finished_release_counts(mixer, github):
     now = a.state()["version"]
     for some in ([], [release(now)], [release("0.0.9")], [release("99.0.0", draft=True), release("98.0.0", prerelease=True), release(now)], [{"tag_name": "v99.0.0", "draft": False, "prerelease": False, "assets": []}]):
         github.releases = some
-        a.ok("updateKey", key=KEY)
+        a.ok("updateCheck")
         assert a.state()["update"]["found"] is None
     github.releases = [release("0.100.0")]                  # numbers, not letters
     a.ok("updateCheck")
     assert a.state()["update"]["found"] == "0.100.0"
-    github.status = 401
-    assert "run out" in a.do("updateCheck")["error"]
 
 
-def test_it_downloads_checks_and_never_gives_the_key_away(mixer, github):
+def test_it_downloads_and_checks(mixer, github):
     a = mixer
-    a.ok("updateKey", key=KEY)
+    a.ok("updateCheck")
     a.ok("sound", on=True)
     assert "sound off" in a.do("updateNow")["error"]
     a.ok("stop")
@@ -108,7 +100,7 @@ def test_it_downloads_checks_and_never_gives_the_key_away(mixer, github):
     assert a.wait(lambda: a.state()["update"]["text"].startswith("Not updated"), 20)
     text = a.state()["update"]["text"]                      # it's only made up, so this is as far as it gets
     assert ("couldn't start the installer" if WIN else "only install on Windows") in text, text
-    assert [k for p, k in github.asked if p == "/file"] == [None]
+    assert [p for p, _ in github.asked][-2:] == ["/asset", "/file"]
     assert (a.data / "updates" / "0.05-Studio-Mix-Live-Setup-99.0.0.exe").read_bytes() == SETUP
     a.ok("sound", on=True)                                  # and it carries on
 
@@ -116,7 +108,7 @@ def test_it_downloads_checks_and_never_gives_the_key_away(mixer, github):
 def test_a_damaged_download_and_sound_turned_on_meanwhile_stop_it(mixer, github):
     a = mixer
     github.releases[0]["assets"][0]["digest"] = "sha256:" + "0" * 64
-    a.ok("updateKey", key=KEY)
+    a.ok("updateCheck")
     a.ok("updateNow")
     assert a.wait(lambda: "damaged" in a.state()["update"]["text"], 20)
     assert not list((a.data / "updates").glob("*.exe"))
@@ -131,10 +123,10 @@ def test_a_damaged_download_and_sound_turned_on_meanwhile_stop_it(mixer, github)
 
 def test_claude_and_a_locked_screen_cant_update(mixer, github):
     a = mixer
-    a.ok("updateKey", key=KEY)
+    a.ok("updateCheck")
     c = Claude(a.port)
     try:
-        for what in ("updateNow", "updateKey", "updateCheck"):
+        for what in ("updateNow", "updateCheck"):
             c.no("do_action", action=what)
     finally:
         c.close()

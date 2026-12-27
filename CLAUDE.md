@@ -1,6 +1,6 @@
 # 0.05 Studio Mix Live: notes for Claude
 
-Owner: Glen (bass, sound, lights). Plain, short Australian English on screen. The plan for all three programs is `claude/live-plugins-plan.md` in his BAND project.
+Owner: Glen (bass, sound, lights). Plain, short Australian English on screen. The plan for all three programs is `claude/live-plugins-plan.md` in the band's Claude project.
 
 ## Rules that must not be loosened
 - Sound is off when it opens, and after the sound card stops or changes. Only Glen turns it on, or Claude Desktop when they've asked it to. The one exception (Glen, 27/12/2026: "reopen should be live, and fade is nice"): opening again after a crash fades it back in if it was on, unless it crashed twice within ten minutes (`src/Again.cpp`). STOP always works, locked or not.
@@ -11,7 +11,7 @@ Owner: Glen (bass, sound, lights). Plain, short Australian English on screen. Th
 - Claude Desktop may change everything (Glen, 26/12/2026: "Both mixers, everything"), only through `Mixer::claude` in `src/Claude.cpp`. That includes turning the sound on, output limits (never over -1), the sound card, patching, phones, deleting and saving over scenes. `do_action` passes the screen's own actions on by name, from the list `can`. Lock and Setup's switch stop it, and it can't work either of them. It never sees phone keys.
 - With the sound on, `set_mix` goes 6 dB louder at most in any 10 seconds for each way to a speaker (a channel, its trim, its group and Main share one allowance; so do a send and that speaker), and a level that's off comes in at -20. An unmute fades in over 4 s; Undo, a scene and `do_action` fade up over 10 s whatever rose a long way; plugins and big knobs have no limit. Auto Mix Live's MCP is still read-only.
 - The speakers are only switched when Glen presses it or asks Claude to (`Server::switchSpeakers`): on needs silence, off fades first and leaves the sound off. What gets switched is Home Assistant's job, so no device names here. The webhook address is a password: only in `speakers.json`, home network only, never in state, logs, tests or the repo.
-- It updates only when Glen presses Update, never with the sound on or recording, and Claude can't do it (`src/Update.cpp`). The GitHub key is a password: only in `%LOCALAPPDATA%\0.05\github.key`, scrambled by Windows, sent only to api.github.com, never in state, logs, tests or the repo. Auto Mix Live and DMX Suite share the design, the file and the mutex idea, so change them together.
+- It updates only when Glen presses Update, never with the sound on or recording, and Claude can't do it (`src/Update.cpp`). The repo is public (Glen, 27/12/2026), so there's no key: never put one, or anything else private, in the code, tests, logs or commits. Auto Mix Live and DMX Suite share the design and the mutex idea, so change them together.
 - Only Claude Desktop changes the Studio 192's own mixer, through `src/Desk192.cpp` (Glen, 27/12/2026: everything, 48V and preamps included). Nothing in the program does it by itself. Louder fades up, every change is read back, and `undo_192` puts it back. What isn't understood is left alone (docs/STUDIO192.md). A pretend mixer never reaches the real one.
 
 ## Layout
@@ -39,6 +39,9 @@ Owner: Glen (bass, sound, lights). Plain, short Australian English on screen. Th
 - `Mixer::mindCard` looks for a card that's off or has gone, every 5 to 30 s. A file called `card-off` in a pretend mixer's folder switches its card off.
 - Clicks are lost if the screen redraws between press and release: `held` stops that.
 - Instruments are averaged over 0.4 s before the soundcheck sees them, or drums never count as playing.
+
+## Licence
+AGPLv3 only, because JUCE is used under the AGPLv3 and ASIO and VST3 under the GPLv3. Anything added has to fit with that, and goes in THIRD-PARTY.txt. Keep the link to the code on the phone page and in Setup.
 
 ## Releases
 Set VERSION and CHANGELOG on a branch, and once that's green merge it into main with Glen's OK. The workflow tests it all again and, if that version isn't out yet, publishes the release that the Update button finds (Glen, 27/12/2026: "GitHub publishes them itself").

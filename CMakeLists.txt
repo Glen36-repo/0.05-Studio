@@ -47,7 +47,7 @@ target_link_libraries(StudioMix PRIVATE WebData httplib::httplib ${JUCE_LIBS} ju
 if(WIN32)
   FetchContent_Declare(asiosdk GIT_REPOSITORY https://github.com/audiosdk/asio GIT_TAG 496a0765b8bb9c26f764f22f9a9712a937177db2 SOURCE_SUBDIR none)
   FetchContent_MakeAvailable(asiosdk)
-  target_link_libraries(StudioMix PRIVATE iphlpapi ws2_32 psapi winhttp crypt32)
+  target_link_libraries(StudioMix PRIVATE iphlpapi ws2_32 psapi winhttp)
   target_include_directories(StudioMix PRIVATE ${asiosdk_SOURCE_DIR}/common)
   target_compile_definitions(StudioMix PRIVATE JUCE_ASIO=1 JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1 NOMINMAX WIN32_LEAN_AND_MEAN)
   target_compile_options(StudioMix PRIVATE /W4 /wd4100)

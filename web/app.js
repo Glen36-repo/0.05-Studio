@@ -332,9 +332,9 @@ const peek = async () => { const id = sceneId; moves = null; const r = await pos
 const option = (v, t, now) => `<option value="${esc(v)}" ${String(v) === String(now) ? 'selected' : ''}>${esc(t)}</option>`;
 const ports = (names, now, pair, none = 'None') => option(-1, none, now) + names.map((n, i) => pair && i + 1 >= names.length ? '' : option(i, pair ? `${i + 1} and ${i + 2}` : n.startsWith(i + 1) ? n : `${i + 1}  ${n}`, now)).join('') + (now >= names.length ? option(now, `${now + 1} (not on this card)`, now) : '');
 const updateHtml = () => {
-  const u = S.update, t = u.state === 'downloading' ? `Downloading ${esc(u.found)}\u2026` : u.state === 'installing' ? 'Say Yes to Windows. The mixer closes, then opens again.' : u.text ? esc(u.text) : u.found ? `${esc(u.found)} is ready. It takes about a minute, and the sound has to be off.` : u.hasKey ? 'Up to date when it last looked.' : 'To get updates from here, paste the read-only GitHub key. Auto Mix Live on this PC uses the same one.';
-  return `<section class="panel col"><div class="row"><h2 class="grow">Version ${esc(S.version)}</h2>${u.on && u.hasKey && !u.state ? '<button class="small" data-do="updateCheck">Look for updates</button>' : ''}</div>
-    ${u.on ? `<span class="${u.text ? 'amber' : 'soft'}">${t}</span>${u.found && !u.state ? `<button class="go" data-do="updateNow" ${S.sound ? 'disabled' : ''}>Update to ${esc(u.found)}</button>` : ''}${!u.hasKey || /key/.test(u.text) ? '<input type="password" id="ghkey" autocomplete="off" spellcheck="false" placeholder="github_pat_\u2026" aria-label="GitHub key">' : ''}` : ''}</section>`;
+  const u = S.update, t = u.state === 'downloading' ? `Downloading ${esc(u.found)}\u2026` : u.state === 'installing' ? 'Say Yes to Windows. The mixer closes, then opens again.' : u.text ? esc(u.text) : u.found ? `${esc(u.found)} is ready. It takes about a minute, and the sound has to be off.` : u.looked ? 'Up to date when it last looked.' : 'It looks for updates each time it opens.';
+  return `<section class="panel col"><div class="row"><h2 class="grow">Version ${esc(S.version)}</h2>${u.on && !u.state ? '<button class="small" data-do="updateCheck">Look for updates</button>' : ''}</div>
+    ${u.on ? `<span class="${u.text ? 'amber' : 'soft'}">${t}</span>${u.found && !u.state ? `<button class="go" data-do="updateNow" ${S.sound ? 'disabled' : ''}>Update to ${esc(u.found)}</button>` : ''}` : ''}<span class="soft">Free and open source (AGPLv3). The code is at github.com/Glen36-repo/0.05-Studio</span></section>`;
 };
 const drawSetup = () => {
   const c = S.card, p = S.plugins, on = !!c.name && !c.stopped;
@@ -580,7 +580,6 @@ document.addEventListener('change', (e) => {
   if (el.dataset.edit) { const [id, what] = el.dataset.edit.split(':'); act('edit', { id, [what]: what === 'name' ? v.toUpperCase() : what === 'part' ? v : +v }); }
   else if (el.id === 'tseek') act('seek', { to: +v });
   else if (el.id === 'hook') { if (v.trim()) act('speakersAt', { address: v }).then((r) => r.ok && say('Saved. On and Off are at the top.')); }
-  else if (el.id === 'ghkey') { if (v.trim()) act('updateKey', { key: v }).then((r) => r.ok && say('Saved. It looks for updates each time it opens.')); }
   else if (el.id === 'solo') act('soloOut', { out: +v });
   else if (el.id === 'card' && v !== '') act('card', S.card.cards[v]);
 });

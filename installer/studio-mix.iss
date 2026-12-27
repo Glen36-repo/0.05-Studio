@@ -30,6 +30,8 @@ Name: "firewall"; Description: "Let the band's phones through Windows Firewall (
 
 [Files]
 Source: "{#Exe}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
+Source: "..\THIRD-PARTY.txt"; DestDir: "{app}"; Flags: ignoreversion
 ; Microsoft's own small installer for WebView2, which draws the mixer in the window. Only used if this PC doesn't have it.
 Source: "{#WebView}"; DestDir: "{tmp}"; DestName: "webview2.exe"; Flags: deleteafterinstall; Check: NeedsWebView
 

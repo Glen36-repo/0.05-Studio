@@ -1,7 +1,6 @@
 // Updates: looks for a newer release on GitHub, and installs it when Glen presses Update. The same design as Auto Mix Live's
-// auto_mix/update.py, and the same key file, so the key is pasted once per PC.
-// The repo is private, so it needs a read-only GitHub key. That's scrambled by Windows for this user alone, in
-// %LOCALAPPDATA%\0.05\github.key, and never shown, logged or given to Claude.
+// auto_mix/update.py. The repo is public, so it needs no key: GitHub answers 60 times an hour for each home, so it looks once
+// when it opens and when asked.
 // Handing over: the installer makes the mutex 0.05StudioMixUpdate once Windows has had its Yes, then waits for
 // 0.05StudioMixClosing, which this program holds until it has really gone, installs, and opens the new one (studio-mix.iss).
 #pragma once
@@ -18,10 +17,9 @@ public:
 
     Update (const juce::File& folder, bool real, Hooks);     // a pretend mixer doesn't look, unless a test says where
     ~Update();
-    juce::String check();                                // these three: what went wrong, or nothing. Not on the message thread
-    juce::String useKey (const juce::String& key);
+    juce::String check();                                // these two: what went wrong, or nothing. Not on the message thread
     juce::String install();                              // starts it and comes back. toVar says how it's going
-    juce::var toVar() const;                             // {on, found, state, text, hasKey}
+    juce::var toVar() const;                             // {on, found, state, text, looked}
 
     static bool newer (const juce::String& a, const juce::String& b);       // is a after b
 private:

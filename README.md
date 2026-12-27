@@ -29,7 +29,7 @@ Setup takes the address of a Home Assistant webhook, like `http://homeassistant.
 It opens again by itself with the last mix, and the sound fades back in if it was on. Twice within ten minutes and the sound stays off until you turn it on. Close it from its window and it stays closed.
 
 ## Updates
-Paste a GitHub key in Setup, once: a fine-grained one, read-only, Contents only, for 0.05-Studio, 0.05-auto-mix and DMX Suite's repo. Then Setup shows when there's a newer version, and one button installs it.
+Setup shows when there's a newer version, and one button installs it, with the sound off.
 
 ## Claude
 Tick it in the installer, then restart Claude Desktop. Ask things like "turn Jamie's guitar down a bit in Stew's monitor" or "what's Pro-Q doing on my bass?". Claude can't hear: it goes by levels, names and numbers, and what you tell it. It can change everything, the sound and output limits included. Setup has a switch to make it look only, and Lock stops it too.
@@ -42,4 +42,5 @@ CMake 3.22+ and Visual Studio 2022 with C++. `.github/workflows/build.yml` has e
 
 `--pretend` runs it with a made-up band. `--web web` serves the screen from the folder while it's being worked on.
 
-Private, for the band. Uses JUCE (AGPLv3 or its own licence), Steinberg's ASIO SDK and VST3 SDK, cpp-httplib (MIT) and qrcode-generator (MIT): check their licences before giving it to anyone else. ASIO and VST are trademarks of Steinberg Media Technologies GmbH.
+## Licence
+Copyright (C) 2026 0.05 (The Point 0 Five). Free software under the GNU Affero General Public License, version 3 only: see [LICENSE](LICENSE). It comes with no warranty. It uses JUCE (AGPLv3), Steinberg's ASIO and VST3 SDKs (GPLv3), cpp-httplib and qrcode-generator (MIT) and more, all in [THIRD-PARTY.txt](THIRD-PARTY.txt). It isn't made or approved by PreSonus, Waves, FabFilter or Steinberg. ASIO and VST are trademarks of Steinberg Media Technologies GmbH.

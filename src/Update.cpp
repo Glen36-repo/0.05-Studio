@@ -7,7 +7,6 @@
  #include <windows.h>
  #include <shellapi.h>
  #include <objbase.h>
- #include <wincrypt.h>
  #include <winhttp.h>
 #else
  #include <httplib.h>
@@ -22,77 +21,33 @@ struct Update::State
 {
     File folder;
     Hooks hooks;                                         // emptied when the program closes
-    String from = repo + "releases?per_page=10", mayAsk = repo;      // where to look, and the only places the key is sent
+    String from = repo + "releases?per_page=10", mayAsk = repo;      // where to look
     bool on = false;
     std::atomic<bool> stop { false };
     std::atomic<int> state { 0 };                        // 0 nothing, 1 downloading, 2 installing
     juce::CriticalSection lock;                          // everything below, and hooks
     String text, version, url, digest, name;             // version: empty if there's nothing newer
-    bool hasKey = false;
-   #if ! JUCE_WINDOWS
-    String key;                                          // only kept on Windows
-   #endif
+    bool looked = false;                                 // GitHub has answered
 
     void say (const String& t) { const juce::ScopedLock l (lock); text = t; if (hooks.changed) hooks.changed(); }
     String inTheWay() { const juce::ScopedLock l (lock); return hooks.inTheWay ? hooks.inTheWay() : String ("Closing"); }
     void closing (bool on_) { const juce::ScopedLock l (lock); if (hooks.closing) hooks.closing (on_); }
 
-    String loadKey();
-    bool saveKey (const String&);
-    int get (String at, const String& key, const char* kind, juce::OutputStream& to, juce::int64 most);      // the answer's number, 0 if there was none
-    String look (const String& key);
+    int get (String at, const char* kind, juce::OutputStream& to, juce::int64 most);      // the answer's number, 0 if there was none
+    String look();
     String download (const File& to);
     String handOver (const File& setup);
 };
 
-//---------------------------------------------------------------- the key
-#if JUCE_WINDOWS
-static File keyFile()
-{
-    const auto local = juce::SystemStats::getEnvironmentVariable ("LOCALAPPDATA", {});
-    return (local.isNotEmpty() ? File (local) : File::getSpecialLocation (File::windowsLocalAppData)).getChildFile ("0.05").getChildFile ("github.key");
-}
-
-static juce::MemoryBlock scramble (const void* data, size_t size, bool back)
-{
-    DATA_BLOB in { (DWORD) size, (BYTE*) data }, out {};
-    juce::MemoryBlock b;
-    if (back ? CryptUnprotectData (&in, nullptr, nullptr, nullptr, nullptr, 0, &out) : CryptProtectData (&in, nullptr, nullptr, nullptr, nullptr, 0, &out))
-    {
-        b.append (out.pbData, out.cbData);
-        LocalFree (out.pbData);
-    }
-    return b;
-}
-
-String Update::State::loadKey()
-{
-    juce::MemoryBlock b;
-    if (! keyFile().loadFileAsData (b) || b.isEmpty()) return {};
-    const auto k = scramble (b.getData(), b.getSize(), true);
-    return String::fromUTF8 (static_cast<const char*> (k.getData()), (int) k.getSize());
-}
-
-bool Update::State::saveKey (const String& k)
-{
-    const auto b = scramble (k.toRawUTF8(), k.getNumBytesAsUTF8(), false);
-    return ! b.isEmpty() && keyFile().getParentDirectory().createDirectory().wasOk() && keyFile().replaceWithData (b.getData(), b.getSize());
-}
-#else
-String Update::State::loadKey() { const juce::ScopedLock l (lock); return key; }
-bool Update::State::saveKey (const String& k) { const juce::ScopedLock l (lock); key = k; return true; }
-#endif
-
 //---------------------------------------------------------------- GitHub
-// Follows a move by hand: GitHub sends the download on to another server, which must not be given the key.
-int Update::State::get (String at, const String& key, const char* kind, juce::OutputStream& to, juce::int64 most)
+// Follows a move by hand, as GitHub sends the download on to another server: https only, whatever it says.
+int Update::State::get (String at, const char* kind, juce::OutputStream& to, juce::int64 most)
 {
     const bool tests = ! from.startsWith (repo);
     for (int hop = 0; hop < 5 && ! stop; ++hop)
     {
         if (! at.startsWith ("https://") && ! (tests && at.startsWith ("http://127.0.0.1:"))) return 0;
-        const bool ours = hop == 0 && at.startsWith (mayAsk);
-        if (hop == 0 && ! ours) return 0;
+        if (hop == 0 && ! at.startsWith (mayAsk)) return 0;
         int status = 0;
         String moved;
         juce::int64 got = 0;
@@ -112,7 +67,7 @@ int Update::State::get (String at, const String& key, const char* kind, juce::Ou
         if (ask.h == nullptr) return 0;
         DWORD never = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
         if (! WinHttpSetOption (ask.h, WINHTTP_OPTION_REDIRECT_POLICY, &never, sizeof (never))) return 0;
-        const String head = "Accept: " + String (kind) + "\r\n" + (ours ? "Authorization: Bearer " + key + "\r\n" : String());
+        const String head = "Accept: " + String (kind) + "\r\n";
         if (! WinHttpSendRequest (ask.h, head.toWideCharPointer(), (DWORD) -1, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) || ! WinHttpReceiveResponse (ask.h, nullptr)) return 0;
         DWORD code = 0, size = sizeof (code);
         if (! WinHttpQueryHeaders (ask.h, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &code, &size, WINHTTP_NO_HEADER_INDEX)) return 0;
@@ -140,9 +95,7 @@ int Update::State::get (String at, const String& key, const char* kind, juce::Ou
         if (! at.startsWith ("http://")) return 0;
         httplib::Client http (where.upToFirstOccurrenceOf (":", false, false).toStdString(), where.fromFirstOccurrenceOf (":", false, false).getIntValue());
         http.set_connection_timeout (4);
-        httplib::Headers head { { "Accept", kind } };
-        if (ours) head.emplace ("Authorization", ("Bearer " + key).toStdString());
-        const auto r = http.Get (rest.substring (where.length()).toStdString(), head);
+        const auto r = http.Get (rest.substring (where.length()).toStdString(), httplib::Headers { { "Accept", kind } });
         if (! r) return 0;
         status = r->status;
         moved = String (r->get_header_value ("Location"));
@@ -162,19 +115,19 @@ bool Update::newer (const String& a, const String& b)
     return false;
 }
 
-String Update::State::look (const String& key)
+String Update::State::look()
 {
     juce::MemoryOutputStream o;
-    const int code = get (from, key, "application/vnd.github+json", o, 8 << 20);
+    const int code = get (from, "application/vnd.github+json", o, 8 << 20);
     if (code == 0) return "Couldn't reach GitHub. No internet?";
-    if (code == 401) return "GitHub doesn't accept the key. It may have run out: make a new one and paste it here";
-    if (code == 403 || code == 429) return "GitHub said no for now. Try again later";
-    if (code == 404) return "The key works but can't see Studio Mix Live. Give it the 0.05-Studio repository";
+    if (code == 403 || code == 429) return "GitHub has been asked too often from here. Try again in an hour";
+    if (code == 404) return "GitHub can't find Studio Mix Live's page. Try again later";
     if (code != 200) return "GitHub answered " + String (code) + ". Try again later";
     const auto all = juce::JSON::parse (o.toUTF8());
     if (! all.isArray()) return "GitHub's answer didn't make sense. Try again later";
     const juce::ScopedLock l (lock);
     version = {};
+    looked = true;
     for (auto& r : *all.getArray())
     {
         if ((bool) r["draft"] || (bool) r["prerelease"] || ! r["assets"].isArray()) continue;
@@ -197,7 +150,7 @@ String Update::State::download (const File& to)
     {
         juce::FileOutputStream o (to);
         if (o.failedToOpen()) return "Couldn't save the download. Is the disk full?";
-        if (const int code = get (at, loadKey(), "application/octet-stream", o, 500 << 20); code != 200) return code == 401 ? "GitHub doesn't accept the key any more" : "The download didn't finish. Try again";
+        if (const int code = get (at, "application/octet-stream", o, 500 << 20); code != 200) return "The download didn't finish. Try again";
         o.flush();
         if (o.getStatus().failed()) return "Couldn't save the download. Is the disk full?";
     }
@@ -249,13 +202,12 @@ Update::Update (const File& folder, bool real, Hooks h) : s (std::make_shared<St
     // tests only, and only on this PC
     if (const auto t = juce::SystemStats::getEnvironmentVariable ("STUDIO_UPDATE_URL", {}); t.startsWith ("http://127.0.0.1:")) { s->from = t; s->mayAsk = "http://127.0.0.1:" + t.substring (17).upToFirstOccurrenceOf ("/", true, false); s->on = true; }
     else s->on = real;
-    s->hasKey = s->on && s->loadKey().isNotEmpty();
-    if (! s->on || ! s->hasKey) return;
+    if (! s->on) return;
     std::thread ([s = s]
     {
         for (int i = 0; i < 150 && ! s->stop; ++i) juce::Thread::sleep (100);
         if (s->stop) return;
-        const auto e = s->look (s->loadKey());
+        const auto e = s->look();
         if (! s->stop && s->state == 0) s->say (e);
     }).detach();
 }
@@ -271,24 +223,9 @@ String Update::check()
 {
     if (! s->on) return "This is the pretend mixer, so it doesn't look for updates";
     if (s->state != 0) return "It's already updating";
-    const auto k = s->loadKey();
-    if (k.isEmpty()) return "Paste the GitHub key first";
-    const auto e = s->look (k);
+    const auto e = s->look();
     s->say (e);
     return e;
-}
-
-String Update::useKey (const String& given)
-{
-    if (! s->on) return "This is the pretend mixer, so it doesn't look for updates";
-    if (s->state != 0) return "It's already updating";
-    const auto k = given.trim();
-    if (k.length() < 20 || k.length() > 255 || ! k.containsOnly ("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_")) return "That doesn't look like a GitHub key. It starts with github_pat_";
-    if (const auto e = s->look (k); e.isNotEmpty()) return e;      // only kept once GitHub has taken it
-    if (! s->saveKey (k)) return "The key works, but couldn't be saved";
-    { const juce::ScopedLock l (s->lock); s->hasKey = true; }
-    s->say ({});
-    return {};
 }
 
 String Update::install()
@@ -318,5 +255,5 @@ var Update::toVar() const
 {
     const juce::ScopedLock l (s->lock);
     static const char* const states[] = { "", "downloading", "installing" };
-    return obj ({ { "on", s->on }, { "found", s->version.isEmpty() ? var() : var (s->version) }, { "state", states[s->state.load()] }, { "text", s->text }, { "hasKey", s->hasKey } });
+    return obj ({ { "on", s->on }, { "found", s->version.isEmpty() ? var() : var (s->version) }, { "state", states[s->state.load()] }, { "text", s->text }, { "looked", s->looked } });
 }

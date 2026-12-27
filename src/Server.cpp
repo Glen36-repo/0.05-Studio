@@ -77,10 +77,10 @@ Server::Server (Mixer& m, const juce::File& data, int port, juce::File folder, i
     {
         const var w = juce::JSON::parse (String::fromUTF8 (q.body.data(), (int) q.body.size()));
         if (w.isObject() && mixer.isLocked() && ! worksWhenLocked (w["do"].toString())) { json (r, Mixer::fail (lockedText)); return; }
-        if (const auto what = w["do"].toString(); what == "speakers" || what == "speakersAt" || what == "updateCheck" || what == "updateKey" || what == "updateNow")    // waits on the network, so not on the message thread
+        if (const auto what = w["do"].toString(); what == "speakers" || what == "speakersAt" || what == "updateCheck" || what == "updateNow")    // waits on the network, so not on the message thread
         {
             const auto e = what == "speakers" ? switchSpeakers ((bool) w["on"]) : what == "speakersAt" ? speakers.use (w["address"])
-                : what == "updateCheck" ? update.check() : what == "updateKey" ? update.useKey (w["key"]) : update.install();
+                : what == "updateCheck" ? update.check() : update.install();
             mixer.changed();
             json (r, e.isEmpty() ? juce::JSON::parse ("{\"ok\":true}") : Mixer::fail (e));
             return;
