@@ -6,14 +6,14 @@
 
 #ifdef Host
   #define Name "0.05 Plugin Host"
-  #define File "0.05-Plugin-Host-Setup"
+  #define SetupName "0.05-Plugin-Host-Setup"
   #define Id "2B8F7D30-51C6-4E1B-9C47-005A24050505"
   #define Icon "host.ico"
   #define HandOver "0.05PluginHost"
   #define Pretend "pretend desk"
 #else
   #define Name "0.05 Studio Mix Live"
-  #define File "0.05-Studio-Mix-Live-Setup"
+  #define SetupName "0.05-Studio-Mix-Live-Setup"
   #define Id "6E0B5C14-92D7-4B0E-A8A3-005A192C0505"
   #define Icon "icon.ico"
   #define HandOver "0.05StudioMix"
@@ -31,7 +31,7 @@ DefaultGroupName={#Name}
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\dist
-OutputBaseFilename={#File}-{#AppVersion}
+OutputBaseFilename={#SetupName}-{#AppVersion}
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
