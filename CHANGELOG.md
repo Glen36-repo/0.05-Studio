@@ -10,6 +10,8 @@
 - Updating from either one updates both, so close the other first.
 - Not tried on the real desk.
 
+Also fixed: the hidden copy that opens the mixer again after a crash could stay running after the mixer closed, if Windows had asked it to close first. That could stop an update or an uninstall from finishing.
+
 ## 0.8.3
 - The load at the top is a steady average over about 2 seconds. It used to jump to the slowest moment and fall away within a tenth of a second. Setup shows the slowest moment of the last 5 to 10 seconds with the dropouts, and Claude can read it too.
 

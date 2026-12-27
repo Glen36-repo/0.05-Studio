@@ -128,7 +128,9 @@ public:
         {
             const int pid = after ("--watch").getIntValue();
             watcher = std::make_unique<juce::ThreadPool> (1);
-            watcher->addJob ([pid, folder] { Again::watch (pid, folder); juce::MessageManager::callAsync ([] { if (auto* app = getInstance()) app->quit(); }); });
+            // Ends itself, not by a message: whatever asks every window to close (taskkill, an installer) closes JUCE's hidden
+            // one for messages too, and then it would stay for good, holding the program's file.
+            watcher->addJob ([pid, folder] { Again::watch (pid, folder); juce::Process::terminate(); });
             return;
         }
         folder.createDirectory();
