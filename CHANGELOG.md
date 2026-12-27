@@ -10,6 +10,9 @@
 - Updating from either one updates both, so close the other first.
 - Not tried on the real desk.
 
+## 0.8.3
+- The load at the top is a steady average over about 2 seconds. It used to jump to the slowest moment and fall away within a tenth of a second. Setup shows the slowest moment of the last 5 to 10 seconds with the dropouts, and Claude can read it too.
+
 ## 0.8.2
 - **Gain reduction on the Mix screen** (Glen, 27/12/2026): a yellow bar comes down beside a channel's meter, with the dB above it. It shows whichever of that channel's compressors is turning down the most, up to 20 dB. It's on Main too. Only plugins that report it get a bar, like Pro-C 2, CLA-76, C4 and Renaissance Compressor.
 - The installer froze while Claude Desktop was open, saying the mixer was still on. Claude Desktop keeps hidden copies of it running, and Windows couldn't close them. The installer now ends those itself, and so does uninstalling. Restart Claude Desktop afterwards so it can reach the mixer again.
