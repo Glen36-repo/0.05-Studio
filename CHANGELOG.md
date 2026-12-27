@@ -1,5 +1,10 @@
 # Changes
 
+## 0.6.0
+- **Speakers**: On and Off at the top of the screen, sent to Home Assistant through a webhook. Home Assistant decides what gets switched. On waits for silence, and Off fades the sound out first, so the speakers don't thump. Put the webhook's address in Setup. Claude can press them too when asked.
+- **Open when Windows starts**: a switch in Setup. The sound still starts off.
+- **The sound card is picked up by itself** when it's switched on after the program, or goes off and comes back. The sound stays off until you turn it on. Not tried yet with the real Studio 192.
+
 ## 0.5.0
 Claude can see and change the Studio 192's own mixer, the one in Universal Control (27/12/2026, Glen's choice).
 - Every input's fader, mute, solo, pan, preamp gain and 48V, how much goes to each mix, the mixes, Main, what the headphones hear, and the gates, compressors, EQs and limiters. Louder fades up over up to 4 seconds. Each change is read back, so Claude says what really happened, and it can undo its own.

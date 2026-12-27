@@ -39,7 +39,7 @@ set(COMMON_DEFS JUCE_PLUGINHOST_VST3=1 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST
   JUCE_REPORT_APP_USAGE=0 JUCE_MODAL_LOOPS_PERMITTED=0 JUCE_STRICT_REFCOUNTEDPOINTER=1)
 set(JUCE_LIBS juce::juce_audio_devices juce::juce_audio_formats juce::juce_audio_processors juce::juce_gui_extra)
 
-target_sources(StudioMix PRIVATE src/Main.cpp src/Server.cpp src/Mcp.cpp src/Desk192.cpp ${CORE})
+target_sources(StudioMix PRIVATE src/Main.cpp src/Server.cpp src/Mcp.cpp src/Desk192.cpp src/Speakers.cpp ${CORE})
 set_source_files_properties(src/Main.cpp src/Mixer.cpp src/Mcp.cpp PROPERTIES COMPILE_DEFINITIONS APP_VERSION="${APP_VERSION}")
 target_compile_definitions(StudioMix PRIVATE ${COMMON_DEFS} JUCE_WEB_BROWSER=${ON_WINDOWS})
 target_link_libraries(StudioMix PRIVATE WebData httplib::httplib ${JUCE_LIBS} juce::juce_recommended_config_flags)

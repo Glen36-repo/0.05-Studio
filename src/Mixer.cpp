@@ -3,6 +3,7 @@
 #include "Pretend.h"
 #include "Front.h"
 #include "Json.h"
+#include "Startup.h"
 using juce::File; using juce::String; using juce::var; using juce::Array; using juce::MemoryBlock;
 using namespace json;
 
@@ -14,12 +15,13 @@ const char* const cols[] = { "fader", "mute", "pan", "plugins", "monitors" };
 
 struct Card : juce::AudioDeviceManager
 {
-    explicit Card (bool p) : pretend (p) {}
+    Card (bool p, const File& f) : pretend (p), folder (f) {}
     void createAudioDeviceTypes (juce::OwnedArray<juce::AudioIODeviceType>& list) override
     {
-        if (pretend) list.add (new PretendType()); else AudioDeviceManager::createAudioDeviceTypes (list);
+        if (pretend) list.add (new PretendType (folder.getChildFile ("card-off"))); else AudioDeviceManager::createAudioDeviceTypes (list);
     }
     const bool pretend;
+    const File folder;
 };
 
 class PluginWindow : public juce::DocumentWindow
@@ -68,7 +70,7 @@ private:
 var Mixer::fail (const String& why) { return obj ({ { "ok", false }, { "error", why } }); }
 
 //================================================================ start and stop
-Mixer::Mixer (const File& f, bool p, const String& extra) : folder (f), pretend (p), plugins (f), card (std::make_unique<Card> (p)), scenes (emptyList()), chains (emptyList()),
+Mixer::Mixer (const File& f, bool p, const String& extra) : folder (f), pretend (p), plugins (f), card (std::make_unique<Card> (p, f)), scenes (emptyList()), chains (emptyList()),
       tape (p || extra.isNotEmpty() ? f.getChildFile ("recordings") : File::getSpecialLocation (File::userMusicDirectory).getChildFile ("0.05 Studio Mix Live")), targets (obj ({}))
 {
     folder.createDirectory();
@@ -208,6 +210,7 @@ String Mixer::openCard (const var& want)
         if (problem.isEmpty() && card->getCurrentAudioDevice() == nullptr) problem = name + " didn't open.";
     }
     { const juce::ScopedLock l (lock); cardProblem = problem; if (name.isNotEmpty()) cardWant = obj ({ { "type", type }, { "name", name }, { "rate", want.getProperty ("rate", 48000.0) }, { "buffer", want.getProperty ("buffer", 64) } }); }
+    lastLook = lastHeard = juce::Time::getMillisecondCounter();
     lookAtCard();
     return problem;
 }
@@ -238,6 +241,24 @@ void Mixer::lookAtCard()
     ++rev;
 }
 
+// The Studio 192 can be switched on after the program, or go off and come back. The sound stays off either way.
+void Mixer::mindCard (juce::uint32 now)
+{
+    const auto b = engine.blocks.load();
+    if (engine.isRunning())
+    {
+        if (b != lastBlocks) { lastBlocks = b; lastHeard = now; looks = 0; cardRan = true; return; }
+        if (now - lastHeard < 4000) return;             // some drivers just go quiet when the card does
+    }
+    else if (cardWant["name"].toString().isEmpty() || now - lastLook < juce::jmin (30000u, 5000u << juce::jmin (looks, 3))) return;
+    ++looks;
+    engine.sound.start (0);
+    if (openCard (cardWant.clone()).isNotEmpty() || ! cardRan) return;
+    const juce::ScopedLock l (lock);
+    note = "The sound card stopped and has come back. The sound is off until you turn it on.";
+    ++rev;
+}
+
 void Mixer::timerCallback()
 {
     std::deque<Undo> old;               // a forgotten undo can hold the last of a removed plugin, which has to close on this thread
@@ -247,6 +268,7 @@ void Mixer::timerCallback()
     tape.check();
     if (tape.problem.isNotEmpty()) { const juce::ScopedLock l (lock); note = tape.problem; tape.problem = {}; ++rev; }
     const auto now = juce::Time::getMillisecondCounter();
+    mindCard (now);
     for (auto* n : const_cast<Graph&> (engine.graph()).all())
         for (auto& s : n->chain)
         {
@@ -716,7 +738,7 @@ var Mixer::state()
     return obj ({ { "rev", rev.load() }, { "version", APP_VERSION }, { "pretend", pretend }, { "sound", soundIsOn() }, { "inputs", in }, { "fx", fx }, { "mixes", mix }, { "main", stripVar (g.main, false) },
                   { "groups", groups }, { "scenes", sc }, { "sceneNow", sceneNow }, { "chains", ch }, { "card", c }, { "plugins", plugins.progress() }, { "bpm", engine.bpm.load() },
                   { "soloOut", engine.soloOut.load() }, { "undo", undos.empty() ? var() : var (undos.back().label) }, { "note", note },
-                  { "check", check ? var (true) : var() }, { "finds", finds.clone() }, { "tape", tape.toVar() }, { "phones", phonePort }, { "locked", locked }, { "claude", obj ({ { "may", claudeMay }, { "said", claudeSaid }, { "count", claudeCount } }) } });
+                  { "check", check ? var (true) : var() }, { "finds", finds.clone() }, { "tape", tape.toVar() }, { "phones", phonePort }, { "startsUp", startup::isOn() }, { "locked", locked }, { "claude", obj ({ { "may", claudeMay }, { "said", claudeSaid }, { "count", claudeCount } }) } });
 }
 
 var Mixer::meters()
@@ -840,7 +862,7 @@ var Mixer::act (const var& w)
     {
         if (! engine.isRunning() && (bool) w["on"]) return fail ("The sound card isn't running. Look in Setup.");
         if ((bool) w["on"]) engine.late = 0;
-        engine.sound.set ((bool) w["on"] ? 1.0f : 0.0f, (bool) w["on"] ? 1.0f : 0.05f);
+        engine.sound.set ((bool) w["on"] ? 1.0f : 0.0f, (bool) w["on"] ? 1.0f : juce::jlimit (0.05f, 2.0f, (float) w["over"]));
         ++rev;
         return good();
     }
@@ -1111,12 +1133,21 @@ var Mixer::act (const var& w)
     }
 
     //---------------- sound card
+    if (what == "startUp")
+    {
+        if (pretend) return fail ("The pretend mixer doesn't start with Windows");
+        if (! startup::set ((bool) w["on"])) return fail ("Windows wouldn't change that");
+        ++rev;
+        return good();
+    }
     if (what == "card")
     {
         if (tape.recording()) return fail ("Stop recording first");
         endSoundcheck ("The sound card changed");
         engine.sound.set (0, 0.05f);
         juce::Thread::sleep (engine.isRunning() ? 60 : 0);
+        looks = 0;
+        cardRan = false;                                 // done by hand, so nothing needs saying when it opens
         auto want = cardWant.isObject() ? cardWant.clone() : obj ({});
         for (auto* k : { "type", "name", "rate", "buffer" }) if (w.hasProperty (k)) put (want, k, w[k]);
         const auto e = openCard (want);

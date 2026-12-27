@@ -21,6 +21,15 @@ foreach ($f in $claudes) {
 Get-Content "$env:TEMP\studio-setup.log" | Select-String "WebView2 is" | Select-Object -First 1
 Write-Host "Installed"
 
+$run = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+function Starts { (Get-ItemProperty $run -ErrorAction SilentlyContinue)."0.05 Studio Mix Live" }
+foreach ($to in "on", "off", "on") {
+  $p = Start-Process $exe -ArgumentList "--start-with-windows", $to -Wait -PassThru
+  if ($p.ExitCode -ne 0) { throw "opening with Windows didn't turn $to" }
+  $want = if ($to -eq "on") { '"' + $exe + '"' } else { $null }
+  if ((Starts) -ne $want) { throw "opening with Windows is wrong when it's $to" }
+}
+
 $data = Join-Path $env:TEMP "studio-try"
 $bg = Start-Process $exe -PassThru -ArgumentList "--pretend", "--port", "8795", "--data", "`"$data`""
 $s = $null
@@ -48,4 +57,5 @@ Start-Sleep 3
 if (Test-Path $exe) { throw "uninstall left the program behind" }
 if (Get-NetFirewallRule -DisplayName "0.05 Studio Mix Live" -ErrorAction SilentlyContinue) { throw "uninstall left the firewall rule" }
 foreach ($f in $claudes) { if ((Get-Content $f -Raw | ConvertFrom-Json).mcpServers.'0.05-studio-mix') { throw "uninstall left Claude's entry in $f" } }
+if (Starts) { throw "uninstall left it opening with Windows" }
 Write-Host "Uninstalled cleanly"

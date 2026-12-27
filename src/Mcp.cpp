@@ -47,6 +47,7 @@ const Tool tools[] {
     { "undo_192", "Undo the last change you made to the Studio 192's own mixer. The other undo doesn't cover it.", "", false },
     { "undo", "Undo the last change to the mix, whoever made it. With the sound on, anything that comes back up a long way fades up over a few seconds.", "", false },
     { "stop_sound", "Turn all the sound off now.", "", false },
+    { "switch_speakers", "Ask Home Assistant to turn the speakers on or off. Only when Glen asks. On is refused while the mixer is playing. Off fades this program's sound out first and leaves it off. What gets switched is set in Home Assistant, which doesn't say whether it worked.", R"~("to*": {"type": "string", "enum": ["on", "off"]})~", false },
     { "turn_sound_on", "Turn the sound on. It fades in over a second. Only when Glen has asked for sound in this conversation: people may be next to the speakers, or wearing in-ears. Check the levels in get_mix first.", "", false },
     { "do_action", "Everything else the screen can do. Only do one that removes, deletes or saves over something when Glen asked for that. Undo brings back a channel, mix, plugin or scene that was removed, but not a recording, a saved chain or a scene that was saved over. "
       "Actions, with what goes in 'with': "
@@ -54,7 +55,7 @@ const Tool tools[] {
       "card {name, type, rate, buffer} (turns the sound off), tone {out} (a quiet test tone, even with the sound off), tempo {bpm}, clearLate, "
       "saveScene (saves over the one in who), editScene {name, glide, ticks: [{strip, col: fader, mute, pan, plugins or monitors, on}]}, deleteScene, "
       "movePlugin {by}, openPlugin (its window, on the PC), retryPlugin, measure (its real delay), split {on, freq}, ab, setKnob {n: 0 to 7, name, targets: [{slot, index, lo, hi} or {fx, param, lo, hi}]}, copyChain {to}, loadChain {name}, saveChain {name}, deleteChain {name}, scan {again}, stopScan, "
-      "bringUp, learn, analyse, fix, keep, clearFinds, check {button, step} (a soundcheck button), closeCheck, play, stopPlay, seek {to: seconds}, deleteTake, phones {on}, newKey (a new phone key for a monitor).",
+      "bringUp, learn, analyse, fix, keep, clearFinds, check {button, step} (a soundcheck button), closeCheck, play, stopPlay, seek {to: seconds}, deleteTake, phones {on}, newKey (a new phone key for a monitor), startUp {on} (open the mixer when Windows starts).",
       R"~("action*": {"type": "string"}, "who": {"type": "string", "description": "What it's done to: a channel, monitor or scene by name, or a plugin, recording or find by id"}, "monitor": {"type": "boolean", "description": "true when who is the monitor mix of that name, not the channel"}, "with": {"type": "object", "description": "What the action needs, as listed"})~", false },
 };
 

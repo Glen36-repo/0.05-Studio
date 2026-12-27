@@ -26,6 +26,7 @@ public:
     bool claudeMayChange() { const juce::ScopedLock l (lock); return claudeMay; }
     void tell (const juce::String& did);                 // shows Glen what Claude just did
     void saveNow();
+    void changed() { ++rev; }                            // something the screen shows, kept elsewhere
     juce::var claude (const juce::var& request);         // {tool, with}, message thread (Claude.cpp). {ok, answer} or {ok, error}
 
     // a phone sees and changes one monitor mix, the one its key belongs to
@@ -52,6 +53,7 @@ private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override { ++rev; }
     juce::String openCard (const juce::var& want);
     void lookAtCard();
+    void mindCard (juce::uint32 now);                    // looks for a card that was off or has gone
 
     void timerCallback() override;
 
@@ -147,6 +149,10 @@ private:
     std::atomic<int> rev { 1 };
     std::atomic<bool> dirty { false };
     std::atomic<double> cardIn { 0 }, cardOut { 0 };     // ms, what the sound card says
+    juce::int64 lastBlocks = -1;
+    juce::uint32 lastHeard = 0, lastLook = 0;
+    int looks = 0;
+    bool cardRan = false;                                // since the program started, or a card was picked
     juce::uint32 dirtySince = 0, lastWindowSave = 0;
     std::atomic<bool> cardLost { false };
     std::vector<double> taps;

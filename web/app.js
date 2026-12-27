@@ -343,12 +343,14 @@ const drawSetup = () => {
     <tr><th scope="row" style="color:inherit">Solo</th><td colspan="2"><select id="solo" aria-label="Solo output">${ports(c.outs, S.soloOut, true, 'No solo')}</select></td></tr></tbody></table><button data-do="addMix" style="border-style:dashed;background:none">Add a monitor mix</button></section>
   <div class="col"><section class="panel col"><div class="row"><h2>Sound card</h2>${on ? `<b class="end ${speed(cardMs())}" style="font-size:24px">${ms(cardMs())}</b>` : ''}</div>
     <select id="card" aria-label="Sound card">${option('', 'Pick one', c.name || c.want ? 'x' : '')}${c.cards.map((x, i) => option(i, `${x.name}${x.type === 'ASIO' || S.pretend ? '' : ' (' + x.type + ', slow)'}`, x.name === (c.name || c.want) ? i : -1)).join('')}</select>
-    ${c.problem ? `<span class="amber">${esc(c.problem)}</span><button data-do="card">Try again</button>` : ''}
+    ${c.problem ? `<span class="amber">${esc(c.problem)}</span><button data-do="card">Try again</button><span class="soft">The mixer keeps looking for it, so it\u2019s picked up when it comes on.</span>` : ''}
     ${on ? `<span class="soft">Buffer. Smaller is quicker but works the PC harder.</span><div class="row" style="flex-wrap:wrap">${c.sizes.filter((n) => [16, 32, 64, 128, 256, 512].includes(n) || n === c.buffer).map((n) => `<button class="small ${n === c.buffer ? 'on' : ''}" data-buffer="${n}">${n}</button>`).join('')}${c.panel ? '<button class="small" data-do="panel">Its own settings</button>' : ''}</div>
     <div class="row"><span>${c.rate / 1000} kHz. Delay is what the card says. Test it to be sure.</span></div><div class="row"><span>Dropouts</span><b id="late" class="end"></b><button class="small" data-do="clearLate">Clear</button></div>` : ''}
     <span class="soft">Turn the Studio 192\u2019s own mixer down in Universal Control, or everyone hears everything twice.</span></section>
   <section class="panel col"><div class="row"><h2>Plugins</h2><b class="end">${p.found} found</b></div>${p.on ? `<span>Looking in ${esc(p.now)}, ${p.done} of ${p.total}. WaveShell holds all your Waves plugins and can take a few minutes.</span><button data-do="stopScan">Stop looking</button>` : `<span class="soft">VST3 plugins, FabFilter and Waves included.</span><div class="row"><button class="grow ${p.found ? '' : 'go'}" data-do="scan">Find plugins</button>${p.bad ? `<button data-do="bad">${p.bad} didn\u2019t open</button>` : ''}</div>`}</section>
   <section class="panel col"><div class="row"><h2 class="grow">Claude can change the mix</h2><button class="switch" role="switch" aria-checked="${S.claude.may}" aria-label="Claude can change the mix" data-do="claude"></button></div><span class="soft">${S.claude.may ? 'From Claude Desktop on this PC. It can change everything, and turn the sound on. Levels go up 6 dB at a time, and Undo works. It can change the Studio 192\u2019s own mixer too. This switch and Lock stop it.' : 'Claude can look, but not change anything.'}${S.claude.said ? ' Last thing: it ' + esc(S.claude.said) + '.' : ''}</span></section>
+  <section class="panel col"><h2>Speakers</h2>${S.speakers.set ? `<div class="row"><span class="grow soft">On and Off are at the top. They go to Home Assistant at ${esc(S.speakers.at)}, which decides what gets switched.</span><button class="small" data-do="noSpeakers">Remove</button></div>` : '<span class="soft">Turn the speakers on and off from here, through Home Assistant. Paste its webhook address.</span><input type="text" id="hook" autocomplete="off" spellcheck="false" placeholder="http://homeassistant.local:8123/api/webhook/\u2026" aria-label="Webhook address">'}</section>
+  <section class="panel col"><div class="row"><h2 class="grow">Open when Windows starts</h2><button class="switch" role="switch" aria-checked="${S.startsUp}" aria-label="Open when Windows starts" data-do="startUp"></button></div><span class="soft">The sound still starts off.</span></section>
   <span class="soft">Version ${esc(S.version)}</span></div></div>`;
 };
 
@@ -368,7 +370,7 @@ const draw = () => {
 };
 const head = () => {
   const c = S.card, on = c.name && !c.stopped, total = cardMs() + slowest() + S.main.ms;
-  $('#status').innerHTML = `<span id="tapeflag"></span><span><span class="dot ${on ? '' : 'bad'}"></span>${esc(on ? c.name : c.problem || 'Sound card stopped')}</span>${on ? `<span title="Sound card, slowest channel and main plugins together">Delay <b class="${speed(total) === 'ok' ? '' : 'amber'}">${ms(total)}</b></span><span>Load <b id="load"></b></span>` : ''}<button data-do="lock" aria-pressed="${locked}" class="${locked ? 'on' : ''}">${locked ? 'Unlock' : 'Lock'}</button>`;
+  $('#status').innerHTML = `<span id="tapeflag"></span><span class="cardname"><span class="dot ${on ? '' : 'bad'}"></span>${esc(on ? c.name : c.problem || 'Sound card stopped')}</span>${on ? `<span class="extra" title="Sound card, slowest channel and main plugins together">Delay <b class="${speed(total) === 'ok' ? '' : 'amber'}">${ms(total)}</b></span><span class="extra">Load <b id="load"></b></span>` : ''}${S.speakers.set ? `<span class="speak">Speakers<button data-do="speakers" data-on="1" class="${S.speakers.last === true ? 'on' : ''}">On</button><button data-do="speakers" data-on="0" class="${S.speakers.last === false ? 'on' : ''}">Off</button></span>` : ''}<button data-do="lock" aria-pressed="${locked}" class="${locked ? 'on' : ''}">${locked ? 'Unlock' : 'Lock'}</button>`;
   const broken = all().flatMap((s) => s.plugins.filter((p) => p.fault).map((p) => `${p.name} on ${s.name} is off: ${p.fault.toLowerCase()}`));
   const t = !live ? 'The mixer has stopped answering. Is the program still open?' : S.note || (broken.length ? broken.join('. ') + '.' : '');
   $('#alert').hidden = !t;
@@ -498,6 +500,13 @@ const show = (v) => { document.activeElement?.blur(); view = v; if (v === 'Scene
 const DO = {
   sound: () => act('sound', { on: !S.sound }), stop: () => act('stop'), undo: () => act('undo'), noted: () => act('noted'),
   lock: async () => { await act('lock', { on: !locked }); say(locked ? 'Locked, for Claude too. STOP still works.' : ''); },
+  startUp: () => act('startUp', { on: !S.startsUp }), noSpeakers: () => act('speakersAt', { address: '' }),
+  speakers: async (b) => {
+    const on = b.dataset.on === '1';
+    if (!on && S.sound && !await sure('Turn the speakers off?', 'The sound fades out first, and stays off.', 'Turn them off')) return;
+    say(on ? 'Turning the speakers on\u2026' : 'Turning the speakers off\u2026');
+    if ((await act('speakers', { on })).ok) say(`Asked Home Assistant to turn the speakers ${on ? 'on' : 'off'}.`);
+  },
   claude: () => act('claude', { on: !S.claude.may }),
   mutefx: () => { const on = !S.fx.every((s) => s.mute); post('/api/set', S.fx.map((s) => ({ at: s.id + '/mute', to: on ? 1 : 0 }))).then(refresh); },
   dry: () => { const on = !all().every((s) => s.dry || !s.plugins.length) || !all().some((s) => s.dry); post('/api/set', all().map((s) => ({ at: s.id + '/dry', to: on ? 1 : 0 }))).then(refresh); },
@@ -562,6 +571,7 @@ document.addEventListener('change', (e) => {
   el.blur();
   if (el.dataset.edit) { const [id, what] = el.dataset.edit.split(':'); act('edit', { id, [what]: what === 'name' ? v.toUpperCase() : what === 'part' ? v : +v }); }
   else if (el.id === 'tseek') act('seek', { to: +v });
+  else if (el.id === 'hook') { if (v.trim()) act('speakersAt', { address: v }).then((r) => r.ok && say('Saved. On and Off are at the top.')); }
   else if (el.id === 'solo') act('soloOut', { out: +v });
   else if (el.id === 'card' && v !== '') act('card', S.card.cards[v]);
 });

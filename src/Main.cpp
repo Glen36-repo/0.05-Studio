@@ -1,6 +1,7 @@
 #include "Server.h"
 #include "Mcp.h"
 #include "Trial.h"
+#include "Startup.h"
 #include <juce_gui_extra/juce_gui_extra.h>
 #if JUCE_WINDOWS
  #include <windows.h>
@@ -94,7 +95,7 @@ public:
     const String getApplicationName() override { return "0.05 Studio Mix Live"; }
     const String getApplicationVersion() override { return APP_VERSION; }
     // the plugin check runs as a second copy, and so does the pretend one
-    bool moreThanOneInstanceAllowed() override { const auto a = getCommandLineParameters(); return a.contains ("--scan-one") || a.contains ("--try-one") || a.contains ("--data") || a.contains ("--mcp") || a.contains ("--claude-"); }
+    bool moreThanOneInstanceAllowed() override { const auto a = getCommandLineParameters(); return a.contains ("--scan-one") || a.contains ("--try-one") || a.contains ("--data") || a.contains ("--mcp") || a.contains ("--claude-") || a.contains ("--start-with-windows"); }
     void anotherInstanceStarted (const String&) override { if (window) window->toFront (true); }
 
     void initialise (const String&) override
@@ -118,12 +119,13 @@ public:
                           : File::getSpecialLocation (settingsPlace).getChildFile (pretend ? "0.05 STUDIO MIX (pretend)" : "0.05 STUDIO MIX");
         if (a.contains ("--claude-setup") || a.contains ("--claude-remove")) { setApplicationReturnValue (mcp::setUp (a.contains ("--claude-remove"))); quit(); return; }
         if (a.contains ("--mcp")) { setApplicationReturnValue (mcp::run (folder, after ("--port").getIntValue())); quit(); return; }
+        if (a.contains ("--start-with-windows")) { setApplicationReturnValue (startup::set (after ("--start-with-windows") == "on") ? 0 : 1); quit(); return; }
         folder.createDirectory();
         juce::Process::setPriority (juce::Process::HighPriority);
         mixer = std::make_unique<Mixer> (folder, pretend, after ("--plugins"));
         const auto web = after ("--web");
         const auto port = after ("--port");
-        server = std::make_unique<Server> (*mixer, port.isEmpty() ? 8775 : port.getIntValue(), web.isEmpty() ? File() : File::getCurrentWorkingDirectory().getChildFile (web), after ("--desk192").getIntValue());
+        server = std::make_unique<Server> (*mixer, folder, port.isEmpty() ? 8775 : port.getIntValue(), web.isEmpty() ? File() : File::getCurrentWorkingDirectory().getChildFile (web), after ("--desk192").getIntValue());
         folder.getChildFile ("port.txt").replaceWithText (String (server->port()));
         if (! a.contains ("--no-window")) window = std::make_unique<MainWindow> (*mixer, *server, folder);
     }

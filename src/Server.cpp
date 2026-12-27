@@ -45,7 +45,7 @@ static var onMessageThread (std::function<var()> f)
 static bool worksWhenLocked (const String& what) { return juce::StringArray { "stop", "lock", "sound", "noted", "previewScene" }.contains (what); }
 static const char* const lockedText = "The mixer is locked. Unlock it at the top right";
 
-Server::Server (Mixer& m, int port, juce::File folder, int port192) : mixer (m), desk (port192), real192 (port192 > 0 || ! (bool) m.state()["pretend"])
+Server::Server (Mixer& m, const juce::File& data, int port, juce::File folder, int port192) : mixer (m), desk (port192), speakers (data), real192 (port192 > 0 || ! (bool) m.state()["pretend"])
 {
     closing = false;
     // Only pages this program served may use it, so a web page open in a browser can't touch the mix.
@@ -62,7 +62,7 @@ Server::Server (Mixer& m, int port, juce::File folder, int port192) : mixer (m),
     http.set_keep_alive_max_count (100000);
     http.set_tcp_nodelay (true);
 
-    http.Get ("/api/state", [this] (auto&, auto& r) { auto s = mixer.state(); s.getDynamicObject()->setProperty ("screens", screens.load()); s.getDynamicObject()->setProperty ("inWindow", windowed.load()); auto a = addresses(); if ((bool) s["pretend"]) a.append ("127.0.0.1"); s.getDynamicObject()->setProperty ("addresses", a); json (r, s); });
+    http.Get ("/api/state", [this] (auto&, auto& r) { auto s = mixer.state(); s.getDynamicObject()->setProperty ("screens", screens.load()); s.getDynamicObject()->setProperty ("inWindow", windowed.load()); s.getDynamicObject()->setProperty ("speakers", speakers.toVar()); auto a = addresses(); if ((bool) s["pretend"]) a.append ("127.0.0.1"); s.getDynamicObject()->setProperty ("addresses", a); json (r, s); });
     http.Get ("/api/meters", [this] (auto&, auto& r) { json (r, mixer.meters()); });
     http.Get ("/api/plugins", [this] (auto&, auto& r) { json (r, mixer.pluginList()); });
     http.Post ("/api/set", [this] (auto& q, auto& r)
@@ -75,6 +75,13 @@ Server::Server (Mixer& m, int port, juce::File folder, int port192) : mixer (m),
     {
         const var w = juce::JSON::parse (String::fromUTF8 (q.body.data(), (int) q.body.size()));
         if (w.isObject() && mixer.isLocked() && ! worksWhenLocked (w["do"].toString())) { json (r, Mixer::fail (lockedText)); return; }
+        if (const auto what = w["do"].toString(); what == "speakers" || what == "speakersAt")    // waits on the network, so not on the message thread
+        {
+            const auto e = what == "speakers" ? switchSpeakers ((bool) w["on"]) : speakers.use (w["address"]);
+            mixer.changed();
+            json (r, e.isEmpty() ? juce::JSON::parse ("{\"ok\":true}") : Mixer::fail (e));
+            return;
+        }
         if (const auto what = w["do"].toString(); what == "addPlugin" || what == "retryPlugin")
             if (const auto e = mixer.tryFirst (w, [] { return closing.load(); }); e.isNotEmpty()) { json (r, Mixer::fail (e)); return; }
         json (r, w.isObject() ? onMessageThread ([this, w] { return mixer.act (w); }) : Mixer::fail ("Didn't understand that"));
@@ -98,6 +105,19 @@ Server::Server (Mixer& m, int port, juce::File folder, int port192) : mixer (m),
             const auto a = desk.ask (w, did);
             if (did.isNotEmpty()) mixer.tell (did);
             json (r, a);
+            return;
+        }
+        if (w["tool"].toString() == "switch_speakers")
+        {
+            const auto to = w["with"]["to"].toString();
+            if (! mixer.claudeMayChange()) { json (r, Mixer::fail ("Glen has set Claude to look only, in Setup")); return; }
+            if (mixer.isLocked()) { json (r, Mixer::fail ("The mixer is locked. Glen can unlock it at the top right")); return; }
+            if (to != "on" && to != "off") { json (r, Mixer::fail ("to is on or off")); return; }
+            if (const auto e = switchSpeakers (to == "on"); e.isNotEmpty()) { json (r, Mixer::fail (e)); return; }
+            mixer.tell ("asked Home Assistant to turn the speakers " + to);
+            auto* o = new juce::DynamicObject();
+            o->setProperty ("ok", true); o->setProperty ("answer", "Home Assistant was asked to turn the speakers " + to + ". It doesn't say whether they did." + (to == "off" ? " This program's sound is off too." : ""));
+            json (r, var (o));
             return;
         }
         if (w["tool"].toString() == "add_plugin" && ! mixer.isLocked())
@@ -129,6 +149,33 @@ Server::Server (Mixer& m, int port, juce::File folder, int port192) : mixer (m),
     mixer.phones = [this] (bool on) { return phones (on); };
     for (int p = port; p < port + 20 && at == 0; ++p) if (http.bind_to_port ("127.0.0.1", p)) at = p;
     if (at != 0) thread = std::thread ([this] { http.listen_after_bind(); });
+}
+
+// Speakers thump if they're switched with sound going through them: they come on to silence, and go off after a fade.
+String Server::switchSpeakers (bool on)
+{
+    const juce::ScopedTryLock one (switching);
+    if (! one.isLocked()) return "Still busy with the last one";
+    if (! (bool) speakers.toVar()["set"]) return "Put Home Assistant's webhook address in Setup first";
+    if (on)
+    {
+        for (int i = 0; i < 12 && mixer.soundIsOn(); ++i)
+        {
+            const auto m = mixer.meters(), s = mixer.state();
+            juce::Array<var> outs { s["main"] };
+            if (auto* a = s["mixes"].getArray()) outs.addArray (*a);
+            for (auto& o : outs)
+                if (const var v = m["strips"][juce::Identifier (o["id"].toString())]; (double) v[2] > -60 || (double) v[3] > -60) return "The mixer is playing. Press STOP first, so the speakers don't thump";
+            juce::Thread::sleep (50);
+        }
+        return speakers.send (true);
+    }
+    const bool was = mixer.soundIsOn();
+    if (const auto a = onMessageThread ([this] { return mixer.act (juce::JSON::parse ("{\"do\":\"sound\",\"on\":false,\"over\":1}")); }); ! (bool) a["ok"]) return a["error"];
+    juce::Thread::sleep (was ? 1200 : 100);
+    if (mixer.soundIsOn()) return "The sound was turned back on, so the speakers were left on";
+    const auto e = speakers.send (false);
+    return e.isEmpty() || ! was ? e : e + ". The sound is off, but the speakers may still be on";
 }
 
 var Server::loudest (double secs)

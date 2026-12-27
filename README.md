@@ -22,6 +22,9 @@ Monitors > Phones, then each person scans their own code on the same Wi-Fi. A ph
 ## Recordings
 Kept in Music, 0.05 Studio Mix Live, a folder for each. The band's mics are off while one plays back, and AUTO works on it too.
 
+## Speakers
+Setup takes the address of a Home Assistant webhook, like `http://homeassistant.local:8123/api/webhook/...`. On and Off then show at the top of the screen. It sends `{"speakers": "on"}` or `{"speakers": "off"}`, and an automation in Home Assistant does the switching.
+
 ## Claude
 Tick it in the installer, then restart Claude Desktop. Ask things like "turn Jamie's guitar down a bit in Stew's monitor" or "what's Pro-Q doing on my bass?". Claude can't hear: it goes by levels, names and numbers, and what you tell it. It can change everything, the sound and output limits included. Setup has a switch to make it look only, and Lock stops it too.
 

@@ -5,7 +5,7 @@
 class PretendCard : public juce::AudioIODevice, private juce::Thread
 {
 public:
-    PretendCard() : AudioIODevice ("Pretend Studio 192", "Pretend"), Thread ("pretend card") {}
+    explicit PretendCard (const juce::File& f) : AudioIODevice ("Pretend Studio 192", "Pretend"), Thread ("pretend card"), off (f) {}
     ~PretendCard() override { close(); }
     static constexpr int ins = 26, outs = 32;
     juce::StringArray names (const char* what, int n) const { juce::StringArray a; for (int i = 1; i <= n; ++i) a.add (juce::String (what) + " " + juce::String (i)); return a; }
@@ -14,7 +14,7 @@ public:
     juce::Array<double> getAvailableSampleRates() override { return { 44100.0, 48000.0, 96000.0 }; }
     juce::Array<int> getAvailableBufferSizes() override { return { 16, 32, 64, 128, 256, 512 }; }
     int getDefaultBufferSize() override { return 128; }
-    juce::String open (const juce::BigInteger&, const juce::BigInteger&, double r, int b) override { rate = r > 0 ? r : 48000; size = b > 0 ? b : 128; opened = true; return {}; }
+    juce::String open (const juce::BigInteger&, const juce::BigInteger&, double r, int b) override { if (off.exists()) return "Pretend Studio 192 is switched off"; rate = r > 0 ? r : 48000; size = b > 0 ? b : 128; opened = true; return {}; }
     void close() override { stop(); opened = false; }
     bool isOpen() override { return opened; }
     void start (juce::AudioIODeviceCallback* c) override { if (c == nullptr) return; stop(); cb = c; cb->audioDeviceAboutToStart (this); startThread (Priority::highest); }
@@ -35,8 +35,9 @@ private:
         juce::AudioBuffer<float> in (ins, size), out (outs, size);
         juce::Random rnd (5);
         double t = 0, next = juce::Time::getMillisecondCounterHiRes();
-        while (! threadShouldExit())
+        for (int n = 0; ! threadShouldExit(); ++n)
         {
+            if (n % 50 == 0) while (off.exists() && ! threadShouldExit()) sleep (50);       // goes quiet and says nothing, as real ones can
             for (int i = 0; i < size; ++i, t += 1 / rate)
             {
                 const double tau = juce::MathConstants<double>::twoPi, beat = std::fmod (t, 0.5), bar = std::fmod (t, 8.0);
@@ -55,6 +56,7 @@ private:
             else if (left < -200) next = juce::Time::getMillisecondCounterHiRes();
         }
     }
+    const juce::File off;                                // there while the card is switched off
     double rate = 48000;
     int size = 128;
     bool opened = false;
@@ -64,11 +66,12 @@ private:
 class PretendType : public juce::AudioIODeviceType
 {
 public:
-    PretendType() : AudioIODeviceType ("Pretend") {}
+    explicit PretendType (const juce::File& f) : AudioIODeviceType ("Pretend"), off (f) {}
     void scanForDevices() override {}
     juce::StringArray getDeviceNames (bool) const override { return { "Pretend Studio 192" }; }
     int getDefaultDeviceIndex (bool) const override { return 0; }
     int getIndexOfDevice (juce::AudioIODevice* d, bool) const override { return d != nullptr ? 0 : -1; }
     bool hasSeparateInputsAndOutputs() const override { return false; }
-    juce::AudioIODevice* createDevice (const juce::String& o, const juce::String& i) override { return o.isEmpty() && i.isEmpty() ? nullptr : new PretendCard(); }
+    juce::AudioIODevice* createDevice (const juce::String& o, const juce::String& i) override { return o.isEmpty() && i.isEmpty() ? nullptr : new PretendCard (off); }
+    const juce::File off;
 };

@@ -49,6 +49,7 @@ Filename: "{app}\0.05 Studio Mix Live.exe"; Description: "Open 0.05 Studio Mix L
 
 [UninstallRun]
 Filename: "{app}\0.05 Studio Mix Live.exe"; Parameters: "--claude-remove"; Flags: runhidden; RunOnceId: "claude"
+Filename: "{app}\0.05 Studio Mix Live.exe"; Parameters: "--start-with-windows off"; Flags: runhidden; RunOnceId: "startup"
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""0.05 Studio Mix Live"""; Flags: runhidden; RunOnceId: "firewall"
 
 [Code]
