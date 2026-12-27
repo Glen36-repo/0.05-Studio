@@ -116,7 +116,10 @@ def main():
     subprocess.run(["taskkill", "/IM", "0.05 Studio Mix Live.exe"], capture_output=True)
     wait("it to close", lambda: not (DATA / "running.json").exists(), 30)
     time.sleep(3)
-    subprocess.run([str(APP.parent / "unins000.exe"), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], check=True)
+    remove = APP.parent / "unins000.exe"
+    subprocess.run([str(remove), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], check=True)
+    wait("it to be uninstalled", lambda: not APP.exists() and not remove.exists(), 60)      # it carries on from a copy of itself after the first one ends
+    time.sleep(3)
 
 
 if __name__ == "__main__":
