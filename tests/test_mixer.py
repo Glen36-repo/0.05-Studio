@@ -5,14 +5,14 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 BUILD = ROOT / os.environ.get("BUILD", "build")
-EXE = next(p for p in BUILD.glob("StudioMix_artefacts/**/0.05 Studio Mix Live*") if p.is_file() and p.name.endswith(("Live", ".exe")))
+EXE, HOST = (next(p for p in BUILD.glob(f"{t}_artefacts/**/{n}*") if p.is_file() and p.name in (n, n + ".exe")) for t, n in (("StudioMix", "0.05 Studio Mix Live"), ("PluginHost", "0.05 Plugin Host")))
 WIN = sys.platform == "win32"
 
 
 class App:
-    def __init__(self, data, port=int(os.environ.get("STUDIO_TEST_PORT", 8791)), extra=(), window=False):
+    def __init__(self, data, port=int(os.environ.get("STUDIO_TEST_PORT", 8791)), extra=(), window=False, exe=EXE):
         self.window = window
-        self.data, self.url, self.extra = Path(data), f"http://127.0.0.1:{port}", extra
+        self.data, self.url, self.extra, self.exe = Path(data), f"http://127.0.0.1:{port}", extra, exe
         self.port = port
         self.start()
 
@@ -28,7 +28,7 @@ class App:
                     else:
                         os.symlink(p, plugins / p.name)
         card = [] if "--real" in self.extra else ["--pretend"]
-        cmd = [str(EXE), *card, *([] if self.window else ["--no-window"]), "--data", str(self.data), "--port", str(self.port), "--plugins", str(plugins), *[e for e in self.extra if e != "--real"]]
+        cmd = [str(self.exe), *card, *([] if self.window else ["--no-window"]), "--data", str(self.data), "--port", str(self.port), "--plugins", str(plugins), *[e for e in self.extra if e != "--real"]]
         self.p = subprocess.Popen(cmd if WIN else ["xvfb-run", "-a", *cmd], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=not WIN)
         for _ in range(150):
             try:

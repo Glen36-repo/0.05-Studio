@@ -107,6 +107,7 @@ Mixer::Mixer (const File& f, bool p, const String& extra) : folder (f), pretend 
 Mixer::~Mixer()
 {
     stopTimer();
+    endTune ({});
     saveNow();
     engine.sound.set (0, 0.03f);
     engine.waitForAudio();
@@ -301,6 +302,7 @@ void Mixer::timerCallback()
     { const juce::ScopedLock l (lock); engine.tidy(); std::swap (old, gone); }
     old.clear();
     takeFrames();
+    mindTune();
     tape.check();
     if (tape.problem.isNotEmpty()) { const juce::ScopedLock l (lock); note = tape.problem; tape.problem = {}; ++rev; }
     const auto now = juce::Time::getMillisecondCounter();
@@ -627,6 +629,7 @@ var Mixer::stripVar (const Node& n, bool forFile)
                     { "split", obj ({ { "on", n.split.on }, { "freq", n.split.byFrequency }, { "hz", std::round (s.hz.get()) }, { "levels", Array<var> { tidyDb (s.lane[0].get()), tidyDb (s.lane[1].get()) } } }) },
                     { "mute", s.mute.get() > 0.5f }, { "dry", s.dry.get() > 0.5f }, { "ceiling", tidyDb (s.ceiling.get()) }, { "sends", sends }, { "fx", fx } });
     put (o, "knobs", knobsVar (s));
+    if (const auto t = tuningVar (n); ! t.isVoid()) put (o, "tuning", t);
     if (forFile) { put (o, "plugins", chainVar (n.chain)); return o; }
     put (o, "solo", s.solo.get() > 0.5f);
     const double ms = 1000.0 / engine.rate();
@@ -671,7 +674,7 @@ var Mixer::sessionVar()
         put (info, n.strip->id, obj ({ { "me", m.recipe.me }, { "own", m.recipe.mine }, { "singers", m.recipe.singers }, { "guitars", m.recipe.guitars }, { "low", m.recipe.low }, { "mine", mine }, { "key", m.key }, { "built", m.built } }));
     }
     return obj ({ { "version", 2 }, { "targets", targets }, { "learned", learned }, { "ab", abs }, { "mixInfo", info }, { "nextId", nextId }, { "inputs", in }, { "fx", fx }, { "mixes", mix }, { "main", stripVar (g.main, true) }, { "groups", groups },
-                  { "soloOut", engine.soloOut.load() }, { "bpm", engine.bpm.load() }, { "scenes", scenes }, { "sceneNow", sceneNow }, { "chains", chains }, { "card", cardWant }, { "claude", claudeMay },
+                  { "soloOut", engine.soloOut.load() }, { "bpm", engine.bpm.load() }, { "scenes", scenes }, { "sceneNow", sceneNow }, { "chains", chains }, { "card", cardWant }, { "claude", claudeMay }, { "tuned", tunedVar() },
                   { "taping", obj ({ { "folder", tape.where().getFullPathName() }, { "inputs", tapeInputs }, { "main", tapeMain } }) } });
 }
 
@@ -698,7 +701,7 @@ bool Mixer::load (const var& v)
     if (! v["inputs"].isArray() || ! v["mixes"].isArray() || ! v["main"].isObject()) return false;
     nextId = juce::jmax (1, (int) v["nextId"]);
     Graph g;
-    auto node = [this] (const var& x, Strip::Kind k) { auto s = stripFrom (x, k, x["id"].toString()); return Node { s, chainFrom (x["plugins"], *s, false), { (bool) x["split"]["on"], (bool) x["split"]["freq"] } }; };
+    auto node = [this] (const var& x, Strip::Kind k) { auto s = stripFrom (x, k, x["id"].toString()); return Node { s, chainFrom (x["plugins"], *s, false), { (bool) x["split"]["on"], (bool) x["split"]["freq"] }, tuningFrom (x["tuning"]) }; };
     for (auto& x : *v["inputs"].getArray()) if ((int) g.inputs.size() < maxInputs) g.inputs.push_back (node (x, Strip::input));
     for (int i = 0; i < numFx && ! host; ++i) { auto x = nth (v["fx"], i); if (! x.isObject()) x = obj ({ { "id", "fx" + String (i + 1) }, { "name", i ? "DELAY" : "REVERB" }, { "part", "f" } }); g.fx.push_back (node (x, Strip::fx)); }
     for (auto& x : *v["mixes"].getArray()) if ((int) g.mixes.size() < maxMixes) g.mixes.push_back (node (x, Strip::mix));
@@ -731,6 +734,7 @@ bool Mixer::load (const var& v)
         tapeInputs = (bool) t["inputs"]; tapeMain = (bool) t["main"] || ! tapeInputs;
         if (const String f = t["folder"]; File::isAbsolutePath (f)) tape.startIn (File (f));
     }
+    loadTuned (v["tuned"]);
     if (v["targets"].isObject()) targets = v["targets"];
     learned = tidyLearned (v["learned"]);
     if (auto* o = v["ab"].getDynamicObject()) for (auto& p : o->getProperties()) ab[p.name.toString()] = p.value;
@@ -787,7 +791,7 @@ var Mixer::state()
     return obj ({ { "rev", rev.load() }, { "version", APP_VERSION }, { "host", host }, { "pretend", pretend }, { "sound", soundIsOn() }, { "inputs", in }, { "fx", fx }, { "mixes", mix }, { "main", stripVar (g.main, false) },
                   { "groups", groups }, { "scenes", sc }, { "sceneNow", sceneNow }, { "chains", ch }, { "card", c }, { "plugins", plugins.progress() }, { "bpm", engine.bpm.load() },
                   { "soloOut", engine.soloOut.load() }, { "undo", undos.empty() ? var() : var (undos.back().label) }, { "note", note },
-                  { "check", check ? var (true) : var() }, { "finds", finds.clone() }, { "learned", learned }, { "tape", tape.toVar() }, { "taping", obj ({ { "folder", tape.where().getFullPathName() }, { "inputs", tapeInputs }, { "main", tapeMain } }) }, { "phones", phonePort }, { "startsUp", startup::isOn() }, { "locked", locked }, { "claude", obj ({ { "may", claudeMay }, { "said", claudeSaid }, { "count", claudeCount } }) } });
+                  { "check", check ? var (true) : var() }, { "finds", finds.clone() }, { "learned", learned }, { "tape", tape.toVar() }, { "taping", obj ({ { "folder", tape.where().getFullPathName() }, { "inputs", tapeInputs }, { "main", tapeMain } }) }, { "phones", phonePort }, { "tune", tuneState() }, { "startsUp", startup::isOn() }, { "locked", locked }, { "claude", obj ({ { "may", claudeMay }, { "said", claudeSaid }, { "count", claudeCount } }) } });
 }
 
 var Mixer::meters()
@@ -806,7 +810,7 @@ var Mixer::meters()
     Array<var> ins;
     for (auto& p : engine.inputPeaks) ins.add (meterDb (*p));
     return obj ({ { "rev", rev.load() }, { "sound", soundIsOn() }, { "running", engine.isRunning() }, { "load", std::round (engine.load * 1000) / 10 }, { "worst", std::round (engine.worst * 1000) / 10 }, { "late", engine.late.load() }, { "strips", o }, { "less", less }, { "ins", ins },
-                  { "off", offTarget }, { "check", soundcheckVar() }, { "tape", tape.progress() } });
+                  { "off", offTarget }, { "check", soundcheckVar() }, { "tape", tape.progress() }, { "tune", tuneProgress() } });
 }
 
 //================================================================ scenes
@@ -916,12 +920,14 @@ var Mixer::act (const var& w)
     const auto name = [&] { return w["name"].toString().trim().substring (0, 18); };
 
     if (leaving && what != "stop" && what != "noted") return fail ("It's updating. Wait until it opens again");
-    if (host && juce::StringArray { "addMix", "copyMix", "soloOut", "startCheck", "stopCheck", "closeCheck", "check", "bringUp", "target", "learn", "analyse", "fix", "keep", "clearFinds",
-                                    "recipe", "mine", "buildMix", "newKey", "phones" }.contains (what)) return fail ("The Plugin Host doesn't do that. The desk does the mixing");
+    if (host && (what.startsWith ("tune") || juce::StringArray { "addMix", "copyMix", "soloOut", "startCheck", "stopCheck", "closeCheck", "check", "bringUp", "target", "learn", "analyse", "fix", "keep", "clearFinds",
+                                    "recipe", "mine", "buildMix", "newKey", "phones", "learnedSend", "forgetMix" }.contains (what))) return fail ("The Plugin Host doesn't do that. The desk does the mixing");
+    if (what.startsWith ("tune")) return actTune (w);
+    if (tuning && ! juce::StringArray { "stop", "noted", "lock", "claude", "crash" }.contains (what)) return fail ("It's tuning a speaker. Wait for it to finish, or stop it");
     if (const auto a = actAuto (w); ! a.isVoid()) return a;
     if (what == "stop" || what == "sound") soundBackBy = 0;
     if (what == "crash" && pretend) { juce::Thread::launch ([] { juce::Thread::sleep (200); volatile int* nowhere = nullptr; *nowhere = 1; }); return good(); }      // for the tests
-    if (what == "stop") { endSoundcheck ("STOP was pressed"); engine.sound.set (0, 0.05f); engine.tone = -2; ++rev; return good(); }
+    if (what == "stop") { endTune ("STOP was pressed"); endSoundcheck ("STOP was pressed"); engine.sound.set (0, 0.05f); engine.tone = -2; ++rev; return good(); }
     if (what == "sound")
     {
         if (! engine.isRunning() && (bool) w["on"]) return fail ("The sound card isn't running. Look in Setup.");

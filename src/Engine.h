@@ -2,6 +2,7 @@
 // process() runs on the audio thread and never locks, waits or allocates. Everything else is called from the message thread.
 #pragma once
 #include "Reduction.h"
+#include "Tune.h"
 
 constexpr int maxMixes = 8, numFx = 2, maxInputs = 16, numGroups = 3;
 constexpr float offDb = -100.0f, topDb = 10.0f;
@@ -95,6 +96,46 @@ private:
     double c[2][5] {}, z[2][4][2] {};                    // channel, the four filters, their memory
 };
 
+// The EQ that evens out a speaker: one set of bands for each side of Main, one for a monitor. Never changed once handed over.
+struct Tuning
+{
+    Tuning() : num (++count) {}
+    Tuning (const Tuning& o) : on (o.on), num (++count) { for (int i = 0; i < 2; ++i) bands[i] = o.bands[i]; }
+    bool on = true;
+    std::vector<tune::Band> bands[2];
+    const int num;                                       // never used twice
+private:
+    static inline std::atomic<int> count { 0 };
+};
+
+// Runs those on the audio thread. A change fades from the old to the new, so it doesn't click.
+struct TuneEq
+{
+    void run (const Tuning*, juce::AudioBuffer<float>&, int chans, int n, double rate);
+private:
+    struct Set { tune::Biquad f[2][tune::maxBands]; double z[2][tune::maxBands][2] {}; int size[2] {}; };
+    static float one (Set& s, int c, float v)
+    {
+        double x = v;
+        for (int b = 0; b < s.size[c]; ++b) { auto& f = s.f[c][b]; auto& z = s.z[c][b]; const double y = f.b0 * x + z[0]; z[0] = f.b1 * x - f.a1 * y + z[1]; z[1] = f.b2 * x - f.a2 * y; x = y; }
+        return (float) x;
+    }
+    Set now, was;
+    int num = 0, left = 0, fade = 1; double at = 0;
+};
+
+// Plays a test sound to one output and keeps what comes back in, for tuning. Only while the sound is off.
+struct Probe
+{
+    std::vector<float> play;                             // as loud as it goes out
+    int out = -1;
+    std::vector<int> in;
+    std::vector<std::vector<float>> heard;               // as long as play, one for each of in
+    std::atomic<int> at { 0 };
+    std::atomic<bool> stop { false }, done { false }, cut { false };     // cut: it was stopped before the end
+    float fade = 1;                                      // audio thread only
+};
+
 struct Strip
 {
     enum Kind { input, fx, main, mix };
@@ -124,6 +165,7 @@ struct Strip
     Crossover cross;
     int lateAt = 0;
     float limit = 1.0f, gate[2] { 1, 1 }, pass = 1;
+    TuneEq eq;
     double energy = 0;
     float rawPeak = 0;
 private:
@@ -131,7 +173,7 @@ private:
 };
 
 struct Split { bool on = false, byFrequency = false; };
-struct Node { std::shared_ptr<Strip> strip; std::vector<std::shared_ptr<Slot>> chain; Split split; };
+struct Node { std::shared_ptr<Strip> strip; std::vector<std::shared_ptr<Slot>> chain; Split split; std::shared_ptr<const Tuning> tuning; };
 
 // Delay through a chain in samples. In a split the slowest side counts, as the other side is held back to match.
 inline int chainDelay (const Node& n)
@@ -177,6 +219,7 @@ public:
     Param sound { 0.0f };                                // 0 off, 1 on. Always starts off.
     Param group[numGroups];                              // vocals, guitars, FX
     std::atomic<int> soloOut { -1 }, tone { -1 };
+    std::atomic<Probe*> probe { nullptr };               // take it away, then waitForAudio, before letting go of it
     std::atomic<double> bpm { 120.0 };
     std::atomic<float> load { 0 }, worst { 0 };          // share of the time available, 0 to 1: averaged over about 2 s, and the slowest block of the last 5 to 10
     void timed (float share, int n);                     // one block took this share of its time
@@ -192,6 +235,7 @@ private:
     void runChain (Node&, int n);
     void runSplit (Node&, int n, float dry);
     void runSlot (Slot&, juce::AudioBuffer<float>&, int width, int n, float dry);
+    void runProbe (const float* const* in, int numIn, float* const* out, int numOut, int off, int n);
     void toOutput (Strip&, float* const* out, int numOut, int off, int n, bool mono);
     int groupOf (char part) const { return part == 'v' ? 0 : part == 'g' ? 1 : part == 'f' ? 2 : -1; }
 

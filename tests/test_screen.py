@@ -265,3 +265,32 @@ def test_the_rack_shows_how_far_a_compressor_turns_down(app, page):  # noqa: F81
     page.click("nav [data-view=Mix]")
     page.wait_for_function("document.querySelector('[data-squash] b')?.textContent === '6.0' && document.querySelector('[data-squash] i').style.height === '30%'")
     assert page.locator("[data-squash]").count() == 1       # only on channels with a compressor that says
+
+
+def test_tuning_a_speaker_from_the_screen(app, page):  # noqa: F811
+    (app.data / "room-on").write_text("")
+    page.click("nav [data-view=Tune]")
+    page.wait_for_selector(".graph")
+    page.click('[data-speaker="mix8/0"]')
+    page.wait_for_selector("h2:text-is('STEW')")
+    assert page.locator("[data-do=tuneSound]").is_disabled()        # no mic picked yet
+    page.select_option("#tmic", "8")
+    assert app.wait(lambda: app.state()["tune"]["mic"] == 8)
+    with page.expect_file_chooser() as c:
+        page.click("[data-do=tuneFile]")
+    c.value.set_files({"name": "my mic.txt", "mimeType": "text/plain", "buffer": b"20 0\n100 0\n1000 0\n10000 0.5\n20000 1\n"})
+    page.wait_for_selector("text=my mic.txt")
+    page.click("[data-do=tuneSound]")
+    page.wait_for_selector("text=Keep quiet")
+    page.wait_for_selector(".waiting", timeout=40000)
+    page.fill('[data-band="0:db"]', "-4")
+    page.keyboard.press("Enter")
+    assert app.wait(lambda: app.ok("tuneSee", id="mix8", side=0)["bands"][0]["db"] == -4)
+    page.click("[data-do=tuneUse]")
+    page.wait_for_selector(".waiting", state="detached")
+    assert app.strip("mix8")["tuning"]["bands"][0][0]["db"] == -4
+    page.click("[data-do=tuneOn]")
+    assert app.wait(lambda: not app.strip("mix8")["tuning"]["on"])
+    page.click("#sound")
+    page.wait_for_selector("text=Turn the sound off first")
+    assert page.locator("[data-do=tuneRing]").is_disabled()

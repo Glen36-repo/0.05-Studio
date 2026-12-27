@@ -23,10 +23,12 @@ jobs:
           choco install innosetup --no-progress -y
           python -m pip install -q pytest playwright pillow
           python -m playwright install chromium
-      - name: Check the installer's script compiles, before the long part
+      - name: Check the installers' script compiles, before the long part
         run: |
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "/DAppVersion=0.0.1" "/DExe=$env:ProgramFiles\Git\bin\bash.exe" "/DWebView=$env:ProgramFiles\Git\bin\bash.exe" "/O$env:RUNNER_TEMP\script" installer\studio-mix.iss
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q /DHost "/DAppVersion=0.0.1" "/DExe=$env:ProgramFiles\Git\bin\bash.exe" "/DWebView=$env:ProgramFiles\Git\bin\bash.exe" "/O$env:RUNNER_TEMP\script" installer\studio-mix.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed on the Plugin Host" }
       - uses: actions/cache@v4
         with:
           path: build
@@ -41,7 +43,7 @@ jobs:
           cmake --build build --config Release --parallel
       - name: Check the sums
         shell: bash
-        run: ./build/EngineTests_artefacts/Release/EngineTests.exe && ./build/Release/SoundcheckTests.exe
+        run: ./build/EngineTests_artefacts/Release/EngineTests.exe && ./build/Release/SoundcheckTests.exe && ./build/Release/TuneTests.exe
       - name: Register the pretend ASIO driver
         shell: pwsh
         run: |
@@ -59,26 +61,35 @@ jobs:
         if: always()
         shell: bash
         run: if [ -f dist/plugin.jpg ]; then echo "PICTURE"; base64 -w 3000 dist/plugin.jpg; echo "END PICTURE"; fi
-      - name: Make the installer and try it
+      - name: Make both installers and try them
         shell: pwsh
         run: |
-          $v = (Get-Content VERSION).Trim()
-          $exe = (Resolve-Path "build\StudioMix_artefacts\Release\0.05 Studio Mix Live.exe").Path
-          $stamp = (Get-Item $exe).VersionInfo.FileVersion
-          if ($stamp -notmatch "^$([regex]::Escape($v))") { throw "the program's file says version $stamp, not $v" }
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           $w = Join-Path $env:RUNNER_TEMP "webview2.exe"
           Invoke-WebRequest "https://go.microsoft.com/fwlink/p/?LinkId=2124703" -OutFile $w
           $sig = Get-AuthenticodeSignature $w
           if ($sig.Status -ne "Valid" -or $sig.SignerCertificate.Subject -notmatch "O=Microsoft Corporation") { throw "that isn't Microsoft's WebView2 installer" }
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "/DAppVersion=$v" "/DExe=$exe" "/DWebView=$w" installer\studio-mix.iss
-          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
-          ./installer/try.ps1 -Setup "dist\0.05-Studio-Mix-Live-Setup-$v.exe"
-          # the same program again, called 99.0.0, for it to update itself to
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "/DAppVersion=99.0.0" "/DExe=$exe" "/DWebView=$w" /Onewer installer\studio-mix.iss
-          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
-          python installer\try_update.py "dist\0.05-Studio-Mix-Live-Setup-$v.exe" "newer\0.05-Studio-Mix-Live-Setup-99.0.0.exe"
+          # each one, and again called 99.0.0, for it to update itself to
+          function Make($target, $name, $v, $more) {
+            $exe = (Resolve-Path "build\${target}_artefacts\Release\$name.exe").Path
+            $stamp = (Get-Item $exe).VersionInfo.FileVersion
+            if ($stamp -notmatch "^$([regex]::Escape($v))") { throw "$name's file says version $stamp, not $v" }
+            & $iscc /Q @more "/DAppVersion=$v" "/DExe=$exe" "/DWebView=$w" installer\studio-mix.iss
+            if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed on $name" }
+            & $iscc /Q @more "/DAppVersion=99.0.0" "/DExe=$exe" "/DWebView=$w" /Onewer installer\studio-mix.iss
+            if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed on $name" }
+          }
+          $v = (Get-Content VERSION).Trim()
+          $h = (Get-Content HOST_VERSION).Trim()
+          Make StudioMix "0.05 Studio Mix Live" $v @()
+          Make PluginHost "0.05 Plugin Host" $h @("/DHost")
+          $mixer = "dist\0.05-Studio-Mix-Live-Setup-$v.exe"
+          $rack = "dist\0.05-Plugin-Host-Setup-$h.exe"
+          ./installer/try.ps1 -Setup $mixer
+          ./installer/try_host.ps1 -Setup $rack -Mixer $mixer
+          python installer\try_update.py $mixer "newer\0.05-Studio-Mix-Live-Setup-99.0.0.exe"
           if ($LASTEXITCODE -ne 0) { throw "it didn't update itself" }
-          python installer\try_update.py "dist\0.05-Studio-Mix-Live-Setup-$v.exe" "newer\0.05-Studio-Mix-Live-Setup-99.0.0.exe" --host
+          python installer\try_update.py $rack "newer\0.05-Plugin-Host-Setup-99.0.0.exe" --host
           if ($LASTEXITCODE -ne 0) { throw "the Plugin Host didn't update itself" }
       - uses: actions/upload-artifact@v4
         if: always()
@@ -90,14 +101,23 @@ jobs:
         with:
           name: studio-mix-live-installer
           path: dist/0.05-Studio-Mix-Live-Setup-*.exe
-      - name: Publish a new version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plugin-host-installer
+          path: dist/0.05-Plugin-Host-Setup-*.exe
+      - name: Publish new versions
         if: github.ref == 'refs/heads/main'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          function Publish($tag, $name, $v, $file, $news, $more) {
+            gh release view $tag *> $null
+            if ($LASTEXITCODE -eq 0) { Write-Host "$tag is already out"; return }
+            gh release create $tag $file --target $env:GITHUB_SHA --title "$name $v" --notes "What's new: $news. It isn't signed, so Windows may warn the first time: More info > Run anyway." @more
+            if ($LASTEXITCODE -ne 0) { throw "the release wasn't made" }
+          }
           $v = (Get-Content VERSION).Trim()
-          gh release view "v$v" *> $null
-          if ($LASTEXITCODE -eq 0) { Write-Host "v$v is already out"; exit 0 }
-          gh release create "v$v" "dist\0.05-Studio-Mix-Live-Setup-$v.exe" --target $env:GITHUB_SHA --title "0.05 Studio Mix Live $v" --notes "What's new: CHANGELOG.md. It isn't signed, so Windows may warn the first time: More info > Run anyway."
-          if ($LASTEXITCODE -ne 0) { throw "the release wasn't made" }
+          $h = (Get-Content HOST_VERSION).Trim()
+          Publish "host-v$h" "0.05 Plugin Host" $h "dist\0.05-Plugin-Host-Setup-$h.exe" "HOST-CHANGELOG.md" @("--latest=false")
+          Publish "v$v" "0.05 Studio Mix Live" $v "dist\0.05-Studio-Mix-Live-Setup-$v.exe" "CHANGELOG.md" @()

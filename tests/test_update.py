@@ -6,13 +6,13 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 from test_claude import Claude
-from test_mixer import WIN, App
+from test_mixer import HOST, WIN, App
 
 SETUP = b"not really an installer" * 9000
 
 
-def release(v, **k):
-    return {"tag_name": "v" + v, "draft": False, "prerelease": False, "assets": [{"name": f"0.05-Studio-Mix-Live-Setup-{v}.exe", "url": "HERE/asset", "digest": "sha256:" + hashlib.sha256(SETUP).hexdigest()}], **k}
+def release(v, tag="v", name="Studio-Mix-Live", **k):
+    return {"tag_name": tag + v, "draft": False, "prerelease": False, "assets": [{"name": f"0.05-{name}-Setup-{v}.exe", "url": "HERE/asset", "digest": "sha256:" + hashlib.sha256(SETUP).hexdigest()}], **k}
 
 
 @pytest.fixture
@@ -140,3 +140,18 @@ def test_a_pretend_mixer_doesnt_look(tmp_path):
         assert not a.state()["update"]["on"] and "pretend" in a.do("updateCheck")["error"]
     finally:
         a.kill()
+
+
+def test_each_program_only_sees_its_own_releases(mixer, github, tmp_path):
+    github.releases = [release("99.2.0", "host-v", "Plugin-Host"), release("99.0.0")]
+    mixer.ok("updateCheck")
+    assert mixer.state()["update"]["found"] == "99.0.0"
+    host = App(tmp_path / "host", port=mixer.port + 20, exe=HOST)      # both open at once
+    try:
+        host.ok("updateCheck")
+        assert host.state()["update"]["found"] == "99.2.0"
+        github.releases = [release("99.0.0")]
+        host.ok("updateCheck")
+        assert host.state()["update"]["found"] is None and mixer.state()["host"] is False
+    finally:
+        host.kill()

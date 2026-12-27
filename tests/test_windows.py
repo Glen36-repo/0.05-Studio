@@ -3,7 +3,7 @@ import os
 import sys
 import time
 import pytest
-from test_mixer import App, app, scanned  # noqa: F401
+from test_mixer import HOST, App, app, scanned  # noqa: F401
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32" or not os.environ.get("FAKE_ASIO"), reason="needs Windows and the pretend ASIO driver")
 
@@ -33,7 +33,7 @@ def test_finds_the_studio_192_by_itself_and_plays_through_it(real):
 
 
 def test_the_plugin_host_plays_through_a_real_driver(tmp_path):
-    a = App(tmp_path / "data", extra=("--real", "--host"))
+    a = App(tmp_path / "data", extra=("--real",), exe=HOST)
     try:
         c = a.state()["card"]
         assert c["problem"] == "Pick your sound card"       # it wants the desk, and doesn't grab a Studio 192

@@ -7,7 +7,7 @@ const db = (v) => v <= -99.5 ? 'Off' : (v > 0.04 ? '+' : v < -0.04 ? '\u2212' : 
 const ms = (v) => v.toFixed(1) + ' ms';
 const panText = (v, st) => Math.abs(v) < 0.01 ? (st ? 'St' : 'C') : (v < 0 ? 'L ' : 'R ') + Math.round(Math.abs(v) * 100);
 const PARTS = { v: 'Vocal', g: 'Guitar', b: 'Bass', d: 'Drums', o: 'Other' };
-const SCREENS = ['Mix', 'Rack', 'Monitors', 'Soundcheck', 'Scenes', 'Recordings', 'Setup'];
+const SCREENS = ['Mix', 'Rack', 'Monitors', 'Tune', 'Soundcheck', 'Scenes', 'Recordings', 'Setup'];
 const HOST = { Mix: 'Racks', Rack: 'Plugins', Scenes: 'Scenes', Recordings: 'Recordings', Setup: 'Setup' };       // the Plugin Host's screens: the same ones, less the mixing
 
 let S = null, M = null, plugins = null;
@@ -42,7 +42,7 @@ const send = async () => {
 };
 let fetching = null, claudeSeen = -1;
 const refresh = () => fetching ??= (async () => {
-  try { S = await (await fetch('/api/state')).json(); if (locked !== S.locked) locked = S.locked; if (claudeSeen >= 0 && S.claude.count !== claudeSeen) message = 'Claude ' + S.claude.said + '.'; claudeSeen = S.claude.count; draw(); } catch { /* the meter loop says so */ } finally { fetching = null; }
+  try { S = await (await fetch('/api/state')).json(); if (locked !== S.locked) locked = S.locked; if (claudeSeen >= 0 && S.claude.count !== claudeSeen) message = 'Claude ' + S.claude.said + '.'; claudeSeen = S.claude.count; draw(); if (view === 'Tune') peekTune(); } catch { /* the meter loop says so */ } finally { fetching = null; }
 })();
 const say = (t) => { message = t || ''; foot(); };
 
@@ -377,6 +377,55 @@ const drawScenes = () => {
 };
 const peek = async () => { const id = sceneId; moves = null; const r = await post('/api/do', { do: 'previewScene', id }); if (id === sceneId && r.ok) { moves = r.moves; if (view === 'Scenes') draw(); } };
 
+//---------------------------------------------------------------- Tune
+// One speaker at a time: a monitor, or one side of Main. T is what the mixer last said about the one that's showing.
+let T = null, tuneAt = 'main/0', picker = null;      // the file picker isn't on the page, as that's drawn again while Windows' window is open
+const speakers = () => [{ key: 'main/0', id: 'main', side: 0, name: `${S.main.name} left`, out: S.main.out }, { key: 'main/1', id: 'main', side: 1, name: `${S.main.name} right`, out: S.main.out < 0 ? -1 : S.main.out + 1 }, ...S.mixes.map((m) => ({ key: m.id + '/0', id: m.id, side: 0, name: m.name, out: m.out }))];
+const speaker = () => speakers().find((x) => x.key === tuneAt) ?? speakers()[0];
+const peekTune = async () => { const x = speaker(), r = await post('/api/do', { do: 'tuneSee', id: x.id, side: x.side }); if (r.ok && speaker().key === x.key) { T = { ...r, key: x.key }; if (view === 'Tune') draw(); } };
+const hz = (v) => v < 1000 ? `${Math.round(v)} Hz` : `${(v / 1000).toFixed(v < 9950 ? 1 : 0)} kHz`;
+const GX = (f) => 44 + 846 * Math.log2(f / 20) / 10, GY = (d) => 150 - 8 * Math.max(-17, Math.min(17, d));
+const trace = (c, cl) => c ? `<path class="${cl}" d="M${c.map((d, i) => `${GX(20 * 2 ** (i / 24)).toFixed(1)} ${GY(d).toFixed(1)}`).join('L')}"/>` : '';
+const graph = (t) => `<svg class="graph" viewBox="0 0 900 312" role="img" aria-label="How loud the speaker is from low to high">
+  ${[-15, -10, -5, 0, 5, 10, 15].map((d) => `<path class="${d ? 'g' : 'g z'}" d="M44 ${GY(d)}H890"/><text x="38" y="${GY(d) + 4}" text-anchor="end">${d > 0 ? '+' : d < 0 ? '\u2212' : ''}${Math.abs(d)}</text>`).join('')}
+  ${[20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000].map((f) => `<path class="g" d="M${GX(f)} 14V286"/><text x="${GX(f)}" y="304" text-anchor="${f === 20000 ? 'end' : 'middle'}">${f < 1000 ? f : f / 1000 + 'k'}</text>`).join('')}
+  ${t.level ? `${t.lo > 21 ? `<rect class="gone" x="44" y="14" width="${GX(t.lo) - 44}" height="272"/>` : ''}${t.hi < 20000 ? `<rect class="gone" x="${GX(t.hi)}" y="14" width="${890 - GX(t.hi)}" height="272"/>` : ''}` : ''}
+  ${trace(t.want, 'want')}${trace(t.level, 'was')}${trace(t.after ?? t.eq, 'now')}${trace(t.checked, 'checked')}
+  ${t.bands.map((b, i) => b.on ? `<circle cx="${GX(b.hz)}" cy="${GY(b.db)}" r="10" class="${b.ring ? 'ring' : ''}"/><text class="n" x="${GX(b.hz)}" y="${GY(b.db) + 4}" text-anchor="middle">${i + 1}</text>` : '').join('')}</svg>`;
+const bandRow = (b, i) => `<tr><th scope="row">${i + 1}</th><td><input type="number" min="20" max="20000" step="1" value="${b.hz}" data-band="${i}:hz" aria-label="Band ${i + 1} frequency in Hz"></td><td><input type="number" min="-15" max="6" step="0.5" value="${b.db}" data-band="${i}:db" aria-label="Band ${i + 1} dB"></td><td><input type="number" min="0.3" max="20" step="0.1" value="${b.q}" data-band="${i}:q" aria-label="Band ${i + 1} narrowness"></td><td class="soft">${b.ring ? 'Ringing' : 'Tone'}</td><td><button class="switch" role="switch" aria-checked="${b.on}" aria-label="Band ${i + 1} on" data-bandon="${i}"></button></td><td><button class="x" data-banddrop="${i}" aria-label="Remove band ${i + 1}">\u2715</button></td></tr>`;
+const STAGES = { quiet: 'Listening to the room', level: 'Finding the level', sweep: 'Playing low to high', sums: 'Working it out' };
+const tuneRunning = () => M?.tune ?? null;
+const ringText = (r) => {
+  const left = -r.after, buys = r.before - r.after;
+  return `<div class="big small">${hz(r.hz)}</div><span>${left > 0 ? `rings first, and has <b>${left.toFixed(0)} dB</b> to go before it does` : `<b class="amber">would ring at this level.</b> It\u2019s ${(-left).toFixed(0)} dB over`}.${buys >= 1 ? ` The notches buy you ${buys.toFixed(0)} dB.` : ''}</span>
+  <span class="soft">Heard by ${esc(r.mics.join(', '))}. ${r.guess ? 'Nobody\u2019s turned up in this speaker yet, so it\u2019s worked out as if they were all at 0. ' : 'It follows the faders. '}Plugins aren\u2019t counted, so a compressor that adds level leaves you less.</span>`;
+};
+const drawTune = () => {
+  const x = speaker(), run = tuneRunning(), t = T?.key === x.key ? T : { bands: [], eq: null, spots: 0 }, tm = S.tune, ins = S.card.ins ?? [];
+  if (T?.key !== x.key) setTimeout(peekTune);
+  const uses = S.inputs.find((s) => s.in >= 0 && (s.in === tm.mic || (s.stereo && s.in + 1 === tm.mic)));
+  const item = (y) => { const s = tm.speakers[y.key], live = byId(y.id).tuning; return `<button class="${y.id === 'main' ? 'm' : 'o'}" data-speaker="${y.key}" ${y.key === x.key ? 'aria-current="true"' : ''} ${run ? 'disabled' : ''}><span class="grow">${esc(y.name)}<br><small class="soft">${s?.draft ? 'Suggestion waiting' : live?.bands[y.side].length ? (live.on ? 'Tuned' : 'Tuned, off') : 'Not tuned'}</small></span></button>`; };
+  const off = S.sound ? '<span class="amber">Turn the sound off first. It plays with everyone\u2019s mics off, so nothing can feed back.</span>' : '', dis = run || S.sound || x.out < 0 ? 'disabled' : '';
+  return `<div class="list">${speakers().map(item).join('')}</div>
+  <section class="panel grow col scroll"><div class="row"><h2>${esc(x.name)}</h2><span class="soft">${x.out < 0 ? 'No output. Set one in Setup' : 'Output ' + (x.out + 1)}</span>${t.used ? `<span class="end">EQ in use</span><button class="switch" role="switch" aria-checked="${t.on}" aria-label="EQ in use" data-do="tuneOn"></button>` : ''}</div>
+    ${run ? `<div class="prompt m" style="min-height:300px"><span class="over">${STAGES[run.stage]}</span><h2 style="font-size:64px;letter-spacing:-1px">Keep quiet</h2><div class="lev2" style="max-width:420px"><i id="tdone" style="width:0"></i></div><button data-do="tuneStop">Stop</button></div>`
+    : `${tm.said ? `<span aria-live="polite"><b>${esc(tm.said)}.</b></span>` : ''}${graph(t)}
+    <div class="row key" style="flex-wrap:wrap">${t.level ? `<span class="was">Before</span><span class="now">${t.draft ? 'With the suggestion' : 'With the EQ'}</span><span class="want">Aiming for</span>${t.checked ? '<span class="checked">Checked</span>' : ''}` : '<span class="now">The EQ</span>'}${t.level && (t.lo > 21 || t.hi < 20000) ? `<span class="soft end">Plays from ${hz(t.lo)} to ${hz(t.hi)}. Outside that it\u2019s left alone.</span>` : ''}</div>`}
+    ${t.draft && !run ? `<div class="row waiting"><b class="grow">This is a suggestion. The speaker doesn\u2019t have it yet.</b><button class="go" data-do="tuneUse">Use it</button><button data-do="tuneBin">Drop it</button></div>` : ''}
+    ${t.bands.length ? `<table class="bands"><thead><tr><th></th><th>Hz</th><th>dB</th><th>Narrowness</th><th>For</th><th>On</th><th></th></tr></thead><tbody>${t.bands.map(bandRow).join('')}</tbody></table>` : ''}
+    <div class="row"><button data-do="tuneAdd" ${run || t.bands.length >= 12 ? 'disabled' : ''}>Add a band</button>${t.used && !t.draft ? `<button data-do="tuneCheck" ${dis}>Check it with the mic</button>` : ''}${t.bands.length || t.spots || t.ring ? `<button class="end" data-do="tuneClear" ${run ? 'disabled' : ''}>Clear this speaker</button>` : ''}</div></section>
+  <aside class="col scroll" style="width:340px;flex:none"><section class="panel col" style="gap:10px"><h2>Tone</h2><span class="soft">Uses the tuning mic. It plays quietly, then a slide from low to high, about 15 seconds in all. Put the mic where people listen, at ear height.</span>${off}
+      <label class="col" style="gap:4px"><span class="soft">The tuning mic is in</span><select id="tmic" ${run ? 'disabled' : ''}>${option(-1, 'Pick an input', tm.mic)}${ins.map((n, i) => option(i, `${n.startsWith(i + 1) ? '' : i + 1 + '  '}${n}`, tm.mic)).join('')}</select></label>
+      <span class="soft">It needs 48V. ${uses ? `<b class="amber">That\u2019s ${esc(uses.name)}\u2019s input: turn 48V off and plug ${esc(uses.name)} back in before you turn the sound on.</b>` : 'Turn 48V off before you plug anything else in there.'}</span>
+      <div class="row"><span class="soft grow">${tm.file ? 'Using the mic\u2019s own file, <b>' + esc(tm.file) + '</b>' : 'The mic\u2019s own .txt file makes the top end right.'}</span><button class="small" data-do="${tm.file ? 'tuneNoFile' : 'tuneFile'}" ${run ? 'disabled' : ''}>${tm.file ? 'Remove' : 'Load it'}</button></div>
+      <button class="go" style="min-height:56px" data-do="tuneSound" ${dis || (tm.mic < 0 ? 'disabled' : '')}>${t.spots ? 'Add another spot' : 'Measure'}</button>
+      ${t.spots ? `<div class="row"><span class="grow soft">${t.spots} spot${t.spots > 1 ? 's' : ''} so far. Three or four around where people listen is best.</span><button class="small" data-do="tuneFresh" ${dis}>Start again</button></div>` : ''}
+      <div class="seg wide"><button data-warm="0" aria-pressed="${!t.warm}" ${run ? 'disabled' : ''}>Flat</button><button data-warm="1" aria-pressed="${!!t.warm}" ${run ? 'disabled' : ''}>Warm</button></div><span class="soft">Flat is clearest for monitors. Warm has more bottom and a softer top, for the main speakers.</span></section>
+    <section class="panel col" style="gap:10px"><h2>Ringing</h2><span class="soft">Uses the singers\u2019 own mics. Put them on their stands, switched on, with everything where it goes. It finds what would feed back first without it feeding back.</span>
+      ${t.ring ? ringText(t.ring) : ''}<button data-do="tuneRing" ${dis}>Find ringing</button></section></aside>`;
+};
+const startTune = async (what, fresh = false) => { const x = speaker(), r = await act('tune', { id: x.id, side: x.side, kind: what, fresh }); if (r.ok) { await meters(); draw(); } };
+
 //---------------------------------------------------------------- Setup
 const option = (v, t, now) => `<option value="${esc(v)}" ${String(v) === String(now) ? 'selected' : ''}>${esc(t)}</option>`;
 const ports = (names, now, pair, none = 'None') => option(-1, none, now) + names.map((n, i) => pair && i + 1 >= names.length ? '' : option(i, pair ? `${i + 1} and ${i + 2}` : n.startsWith(i + 1) ? n : `${i + 1}  ${n}`, now)).join('') + (now >= names.length ? option(now, `${now + 1} (not on this card)`, now) : '');
@@ -427,7 +476,7 @@ const draw = () => {
   if (busy()) return;
   const main = $('#main'), spots = $$('.scroll,.strips,.list,.moves', main).map((e) => [e.scrollTop, e.scrollLeft]), was = main.dataset.view, f = document.activeElement?.dataset, key = f && Object.entries(f).map(([k, v]) => `[data-${k}="${CSS.escape(v)}"]`).join('');
   main.className = ['Mix', 'Monitors'].includes(view) ? 'stack' : '';
-  main.innerHTML = { Mix: S.host ? drawRacks : drawMix, Rack: drawRack, Monitors: drawMonitors, Soundcheck: drawCheck, Scenes: drawScenes, Recordings: drawTape, Setup: drawSetup }[view]();
+  main.innerHTML = { Mix: S.host ? drawRacks : drawMix, Rack: drawRack, Monitors: drawMonitors, Tune: drawTune, Soundcheck: drawCheck, Scenes: drawScenes, Recordings: drawTape, Setup: drawSetup }[view]();
   main.dataset.view = view;
   if (was === view) { $$('.scroll,.strips,.list,.moves', main).forEach((e, i) => { if (spots[i]) [e.scrollTop, e.scrollLeft] = spots[i]; }); if (key) $(key, main)?.focus({ preventScroll: true }); }
   paint();
@@ -448,7 +497,8 @@ const foot = () => {
 const paint = () => {
   if (!M) return;
   paintCheck();
-  const t = M.tape, flag = $('#tapeflag'), say2 = t.recording ? `<b class="recflag">REC ${clock(t.at)}</b>` : t.playing ? `<b class="amber">PLAYING ${clock(t.at)}</b>` : checkOn() ? '<b class="ok">SOUNDCHECK</b>' : '';
+  const t = M.tape, flag = $('#tapeflag'), say2 = t.recording ? `<b class="recflag">REC ${clock(t.at)}</b>` : t.playing ? `<b class="amber">PLAYING ${clock(t.at)}</b>` : M.tune ? '<b class="amber">TUNING</b>' : checkOn() ? '<b class="ok">SOUNDCHECK</b>' : '';
+  const td = $('#tdone'); if (td && M.tune) { td.style.width = Math.round(100 * M.tune.done) + '%'; $('.prompt .over').textContent = STAGES[M.tune.stage]; }
   if (flag && flag.innerHTML !== say2) flag.innerHTML = say2;
   const tc = $('#tclock'); if (tc) tc.textContent = clock(t.recording || t.playing ? t.at : 0);
   const sk = $('#tseek'); if (sk && !held && document.activeElement !== sk) sk.value = t.at;
@@ -563,7 +613,7 @@ const phonesDialog = async () => {
 dialog.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) dialog.close(); });
 
 //---------------------------------------------------------------- buttons
-const show = (v) => { document.activeElement?.blur(); view = v; if (v === 'Scenes') peek(); draw(); };
+const show = (v) => { document.activeElement?.blur(); view = v; if (v === 'Scenes') peek(); if (v === 'Tune') peekTune(); draw(); };
 const DO = {
   sound: () => act('sound', { on: !S.sound }), stop: () => act('stop'), undo: () => act('undo'), noted: () => act('noted'),
   lock: async () => { await act('lock', { on: !locked }); say(locked ? 'Locked, for Claude too. STOP still works.' : ''); },
@@ -595,6 +645,12 @@ const DO = {
   deleteScene: async () => { const s = S.scenes.find((x) => x.id === sceneId); if (await sure(`Delete ${s.name}?`, 'The mix doesn\u2019t change.', 'Delete')) act('deleteScene', { id: sceneId }); },
   goScene: async () => { await act('goScene', { id: sceneId }); peek(); },
   addChannel: async () => { const name = await askName(S.host ? 'Add a rack' : 'Add an instrument', '', 'Add'); if (name) act('addChannel', { name: name.toUpperCase() }); },
+  tuneSound: () => startTune('sound'), tuneRing: () => startTune('ring'), tuneCheck: () => startTune('check'), tuneFresh: () => startTune('sound', true), tuneStop: () => act('tuneStop'),
+  tuneUse: () => { const x = speaker(); return act('tuneUse', { id: x.id, side: x.side, use: true }); }, tuneBin: () => { const x = speaker(); return act('tuneUse', { id: x.id, side: x.side, use: false }); },
+  tuneOn: () => { const x = speaker(); return act('tuneOn', { id: x.id, on: !T.on }); }, tuneAdd: () => { const x = speaker(); return act('tuneAdd', { id: x.id, side: x.side }); },
+  tuneNoFile: () => act('tuneFile', { name: '', text: '' }),
+  tuneFile: () => { picker = document.createElement('input'); picker.type = 'file'; picker.accept = '.txt,.cal,.frd,.csv'; picker.onchange = async () => { const f = picker.files[0]; if (f) act('tuneFile', { name: f.name, text: await f.text() }); }; picker.click(); },
+  tuneClear: async () => { const x = speaker(); if (await sure(`Clear ${x.name}?`, 'Its EQ and measurements go. Undo brings them back.', 'Clear')) act('tuneClear', { id: x.id, side: x.side }); },
   addMix: async () => { const name = await askName('Add a monitor mix', '', 'Add'); if (name) act('addMix', { name: name.toUpperCase() }); },
   bad: async () => { plugins = await (await fetch('/api/plugins')).json(); if (await ask(`<h2>These didn\u2019t open</h2><div class="found">${plugins.bad.map((b) => `<div class="panel"><b>${esc(b.name)}</b><br><span class="soft">${esc(b.why)}</span></div>`).join('')}</div>${buttons('Try them again')}`)) act('scan', { again: true }); },
 };
@@ -621,6 +677,10 @@ document.addEventListener('click', async (e) => {
   if (d.press) return act('check', { button: d.press });
   if (d.goto) return act('check', { button: 'goto', step: +d.goto });
   if (d.card) { const c = M.check.cards.find((x) => x.id === d.card); return act('check', { id: d.card, button: ['skipped', 'not heard', 'listening', 'hiss', 'fader down'].includes(c.state) ? 'skip' : 'redo' }); }
+  if (d.speaker) { tuneAt = d.speaker; draw(); return peekTune(); }
+  if (d.warm) { const x = speaker(); return act('tuneShape', { id: x.id, side: x.side, warm: d.warm === '1' }); }
+  if (d.bandon) { const x = speaker(); return act('tuneBand', { id: x.id, side: x.side, n: +d.bandon, on: b.getAttribute('aria-checked') !== 'true' }); }
+  if (d.banddrop) { const x = speaker(); return act('tuneDrop', { id: x.id, side: x.side, n: +d.banddrop }); }
   if (d.fix) return act('fix', { id: d.fix });
   if (d.keep) return act('keep', { id: d.keep });
   if (d.mix) { mix = +d.mix; return show('Monitors'); }
@@ -643,6 +703,8 @@ document.addEventListener('change', (e) => {
   const v = el.value;
   el.blur();
   if (el.dataset.edit) { const [id, what] = el.dataset.edit.split(':'); act('edit', { id, [what]: what === 'name' ? v.toUpperCase() : what === 'part' ? v : +v }); }
+  else if (el.dataset.band) { const [n, what] = el.dataset.band.split(':'), x = speaker(); if (v !== '') act('tuneBand', { id: x.id, side: x.side, n: +n, [what]: +v }); else draw(); }
+  else if (el.id === 'tmic') act('tuneMic', { in: +v });
   else if (el.id === 'tseek') act('seek', { to: +v });
   else if (el.id === 'hook') { if (v.trim()) act('speakersAt', { address: v }).then((r) => r.ok && say('Saved. On and Off are at the top.')); }
   else if (el.id === 'solo') act('soloOut', { out: +v });
@@ -657,7 +719,7 @@ let tapeWas = '';
   for (;;) {
     try {
       await meters();
-      const now = `${M.tape.recording}${M.tape.playing}${M.check?.state}${M.check?.byStep}`;
+      const now = `${M.tape.recording}${M.tape.playing}${M.check?.state}${M.check?.byStep}${!!M.tune}`;
       if (now !== tapeWas) { tapeWas = now; if (S) await refresh(); }
       if (!live) { live = true; await refresh(); }
       if (!S || (M.rev !== S.rev && !drag && !wheeling && !waiting.size)) await refresh();

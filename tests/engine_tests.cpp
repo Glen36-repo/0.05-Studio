@@ -144,6 +144,21 @@ int main()
     { Rig r; r.ch->fader.set (0); r.play (200); for (int n : { 1, 7, 128, 129, 1000, 4096, 64 }) r.play (3, n); r.play (50); CHECK (r.finite); CHECK (close (r.peak (0), 0.1f * root)); }
     { Rig r; r.ch->fader.set (0); r.main->out = 7; r.mix->out = 30; r.ch->in = 40; r.play (50); CHECK (r.finite); CHECK (r.peak (7) == 0); }
 
+    // a speaker's EQ: exactly what the sums say, on that speaker only, not in the recording, and no click when it changes
+    { Rig r; r.ch->fader.set (0); r.ch->pan.set (-1); r.ch->send[0].set (0); r.play (200); r.step = 0;
+      const auto give = [&] (bool on, std::vector<tune::Band> b) { auto t = std::make_shared<Tuning>(); t->on = on; t->bands[0] = std::move (b); Graph g = r.e.graph(); g.main.tuning = t; r.e.setGraph (std::move (g)); };
+      give (true, { { 1000, -6.0206f, 2 } }); r.play (200); CHECK (close (r.peak (0), 0.05f)); CHECK (close (r.peak (2), 0.1f)); CHECK (r.step < 0.1f * 0.14f);
+      float copy = 0; for (int i = 0; i < 128; ++i) copy = juce::jmax (copy, std::abs (r.e.mainMix (128)[0][i])); CHECK (close (copy, 0.1f));
+      give (true, { { 1000, -6.0206f, 2, false } }); r.play (200); CHECK (close (r.peak (0), 0.1f)); give (false, { { 1000, -9, 2 } }); r.play (200); CHECK (close (r.peak (0), 0.1f)); CHECK (r.step < 0.1f * 0.14f);
+      give (true, { { 1000, 6, 1 } }); r.level = 1; r.ch->trim.set (20); r.play (400); CHECK (r.peak (0) <= dbGain (-1) + 1e-4f); CHECK (r.finite); }   // a lift still stops at the limit
+
+    // the test sound for tuning: one output, every sample kept, and gone at once when the sound comes on or it's stopped
+    { Rig r; r.ch->send[0].set (0); r.ch->fader.set (0); r.e.sound.start (0); Probe p; p.play.assign (1000, 0.05f); p.out = 2; p.in = { 0, 30 }; p.heard.assign (2, std::vector<float> (1000, 9.0f)); r.play (3); r.e.probe = &p;
+      r.play (3); CHECK (close (r.peak (2), 0.05f)); CHECK (r.peak (0) == 0 && r.peak (3) == 0); r.play (10); CHECK (p.done && ! p.cut); CHECK (r.peak (2) == 0);
+      float most = 0; for (float v : p.heard[0]) most = juce::jmax (most, v); CHECK (close (most, 0.1f)); CHECK (p.heard[1][500] == 0); r.e.probe = nullptr; }
+    { Rig r; r.e.sound.start (0); Probe p; p.play.assign (96000, 0.05f); p.out = 2; r.e.probe = &p; r.play (3); CHECK (! p.done); r.e.sound.set (1, 1); r.play (6); CHECK (p.done && p.cut); CHECK (r.peak (2) == 0); r.e.probe = nullptr; }
+    { Rig r; r.e.sound.start (0); Probe p; p.play.assign (96000, 0.05f); p.out = 2; r.e.probe = &p; r.play (3); p.stop = true; r.play (6); CHECK (p.done && p.cut); CHECK (r.peak (2) == 0); r.e.probe = nullptr; }
+
     // the tone for finding speakers
     { Rig r; r.e.sound.start (0); r.e.tone = 3; r.play (200); CHECK (close (r.peak (3), 0.03f)); CHECK (r.peak (0) == 0); r.e.tone = -2; r.play (2); CHECK (r.peak (3) == 0); r.e.tone = 3; r.play (800); CHECK (r.peak (3) == 0); }
 

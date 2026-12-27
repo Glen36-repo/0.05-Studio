@@ -1,5 +1,16 @@
 # Changes
 
+## 0.10.0
+**Tune: even out each speaker** (Glen, 27/12/2026). A new screen, for each side of Main and each monitor.
+- **Tone**: plays a test sound through one speaker, listens with the tuning mic, and suggests an EQ. Measure a few spots and it averages them. It mostly turns down what's too loud: a lift is 3 dB at most and never narrow, and nothing is lifted where the speaker doesn't play. Load the mic's own .txt file to make the top end right.
+- **Ringing**: the same sound, heard by the singers' own mics. It works out which frequency would feed back first and how far off it is, and suggests notches, all without it feeding back. It follows the faders. Plugins aren't counted.
+- Nothing changes until you press Use it. Every band can be changed by hand first or after, switched off, or undone. Check it with the mic plays the sound through the EQ to see what it really did.
+- **It only runs with the sound off**, so every mic is off and nothing can feed back. It starts at -42 and goes up only until the mic hears it well, never over -18 or that speaker's limit. STOP ends it, and so does the sound coming on.
+- The EQ is part of the mixer, adds no delay, and sits before the limit. A recording of the main output doesn't have it. Scenes don't change it.
+- Claude can read how a speaker is tuned, and start a measurement when asked.
+- Not tried yet with the real speakers and mics.
+- The hidden copy that watches for a crash always closes with the mixer, so an update or uninstall can't get stuck on it.
+
 ## 0.9.0
 **Learn keeps the monitors, and you can see and change what it learned** (Glen, 27/12/2026).
 - **Learn saves every monitor mix too**: how much of each part goes to it, and how loud that part was. A soundcheck then puts each monitor back to that, allowing for who's louder or quieter on the day. It turns a part up 6 dB over what was learned at most. A monitor with nothing learned is still built from its Auto recipe, and START says which is which.

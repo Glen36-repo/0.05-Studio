@@ -112,6 +112,21 @@ var Mixer::claude (const var& request)
         return say (obj ({ { "plugin", plug->desc.name }, { "on", home->strip->name }, { "settings", out }, { "how_many_match", seen } }));
     }
 
+    if (tool == "get_tuning")
+    {
+        const String name = w["speaker"];
+        const int m = monitor (name);
+        auto* n = m >= 0 ? &g.mixes[(size_t) m] : name.equalsIgnoreCase (g.main.strip->name) ? &g.main : nullptr;
+        if (n == nullptr) return noMonitor (name);
+        const bool right = n->strip->kind == Strip::main && w["side"].toString() == "right";
+        auto o = seeTune (n->strip->id, right ? 1 : 0);
+        for (auto* k : { "level", "after", "want", "checked", "eq" })      // a point every third of an octave is plenty to read
+            if (auto* a = o[k].getArray()) { auto few = obj ({}); for (int i = 0; i < a->size(); i += 8) put (few, String (juce::roundToInt (tune::hzAt (i))), (*a)[i]); put (o, k, few); }
+        o.getDynamicObject()->removeProperty ("ok");
+        put (o, "running", tuneProgress()); put (o, "last_result", tuneSaid); put (o, "mic_input", tuneMic); put (o, "mic_file", tuneMicCurve.empty() ? String() : tuneMicName);
+        return say (o);
+    }
+
     if (tool == "get_setup")
     {
         const auto s = state();
@@ -388,7 +403,8 @@ var Mixer::claude (const var& request)
             { "addChannel", '-' }, { "addMix", '-' }, { "edit", 's' }, { "remove", 's' }, { "move", 's' }, { "copyMix", 'm' }, { "mine", 'm' }, { "soloOut", '-' }, { "card", '-' }, { "tone", '-' }, { "tempo", '-' }, { "clearLate", '-' },
             { "saveScene", 'c' }, { "editScene", 'c' }, { "deleteScene", 'c' }, { "movePlugin", 'i' }, { "openPlugin", 'i' }, { "retryPlugin", 'i' }, { "measure", 's' }, { "split", 's' }, { "ab", 's' }, { "setKnob", 's' },
             { "copyChain", 's' }, { "loadChain", 's' }, { "saveChain", 's' }, { "deleteChain", '-' }, { "scan", '-' }, { "stopScan", '-' }, { "bringUp", '-' }, { "learn", '-' }, { "learnedSend", 'm' }, { "forgetMix", 'm' }, { "analyse", '-' }, { "fix", 'i' }, { "keep", 'i' }, { "clearFinds", '-' },
-            { "check", 'i' }, { "closeCheck", '-' }, { "play", 'i' }, { "stopPlay", '-' }, { "seek", '-' }, { "deleteTake", 'i' }, { "phones", '-' }, { "newKey", 'm' }, { "startUp", '-' }, { "taping", '-' } };
+            { "check", 'i' }, { "closeCheck", '-' }, { "play", 'i' }, { "stopPlay", '-' }, { "seek", '-' }, { "deleteTake", 'i' }, { "phones", '-' }, { "newKey", 'm' }, { "startUp", '-' }, { "taping", '-' },
+            { "tune", 's' }, { "tuneStop", '-' }, { "tuneMic", '-' }, { "tuneUse", 's' }, { "tuneOn", 's' }, { "tuneShape", 's' }, { "tuneBand", 's' }, { "tuneAdd", 's' }, { "tuneDrop", 's' }, { "tuneClear", 's' } };
         const auto it = can.find (what);
         if (it == can.end()) return fail ("No action called " + what);
         if (checking && what != "check") return fail ("A soundcheck is running. Wait for it to finish, or stop it");
@@ -433,7 +449,9 @@ var Mixer::claude (const var& request)
             { "openPlugin", "opened" }, { "retryPlugin", "tried again" }, { "measure", "measured the delay on" }, { "split", "changed the split on" }, { "ab", "swapped A and B on" }, { "setKnob", "set up a big knob on" }, { "copyChain", "copied the plugins from" },
             { "loadChain", "loaded saved plugins on" }, { "saveChain", "saved the plugins from" }, { "deleteChain", "deleted a saved chain" }, { "scan", "started finding plugins" }, { "stopScan", "stopped finding plugins" }, { "bringUp", "brought up the faders that were down" },
             { "learn", "learned the mix" }, { "learnedSend", "touched up what was learned for" }, { "forgetMix", "forgot what was learned for" }, { "analyse", "analysed the balance" }, { "fix", "fixed a balance problem" }, { "keep", "kept a balance as it is" }, { "clearFinds", "cleared the analysis" }, { "check", "pressed a soundcheck button" }, { "closeCheck", "closed the soundcheck" },
-            { "play", "played a recording" }, { "stopPlay", "stopped the recording" }, { "seek", "skipped in the recording" }, { "deleteTake", "deleted the recording" }, { "phones", "changed whether phones can get in" }, { "newKey", "made a new phone key for" }, { "startUp", "changed whether the mixer opens with Windows" }, { "taping", "changed what gets recorded, or where" } };
+            { "play", "played a recording" }, { "stopPlay", "stopped the recording" }, { "seek", "skipped in the recording" }, { "deleteTake", "deleted the recording" }, { "phones", "changed whether phones can get in" }, { "newKey", "made a new phone key for" }, { "startUp", "changed whether the mixer opens with Windows" }, { "taping", "changed what gets recorded, or where" },
+            { "tune", "started measuring the speaker for" }, { "tuneStop", "stopped the tuning" }, { "tuneMic", "changed the tuning mic's input" }, { "tuneUse", "used or dropped the suggested tuning on" }, { "tuneOn", "switched the tuning on or off for" }, { "tuneShape", "changed the tuning target on" },
+            { "tuneBand", "changed the tuning on" }, { "tuneAdd", "added to the tuning on" }, { "tuneDrop", "took a band out of the tuning on" }, { "tuneClear", "cleared the tuning on" } };
         const bool names = it->second != '-' && ! juce::StringArray { "fix", "keep", "check", "play" }.contains (what);
         return pass (a, String (words.at (what)) + (names ? " " + called : String()) + soften (was));
     }

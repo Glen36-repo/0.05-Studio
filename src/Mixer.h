@@ -10,6 +10,8 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <array>
 #include <deque>
+#include <future>
+#include <optional>
 
 class Mixer : private juce::AudioIODeviceCallback, private juce::Timer, private juce::ChangeListener
 {
@@ -28,7 +30,7 @@ public:
     bool claudeMayChange() { const juce::ScopedLock l (lock); return claudeMay; }
     void tell (const juce::String& did);                 // shows Glen what Claude just did
     void saveNow();
-    juce::String whyNotClose() { const juce::ScopedLock l (lock); return soundIsOn() || soundBackBy != 0 ? "Turn the sound off first" : tape.recording() ? "Stop recording first" : tape.playing() ? "Stop playing first" : ""; }
+    juce::String whyNotClose() { const juce::ScopedLock l (lock); return soundIsOn() || soundBackBy != 0 ? "Turn the sound off first" : tape.recording() ? "Stop recording first" : tape.playing() ? "Stop playing first" : tuning ? "Wait for the tuning to finish first" : ""; }
     void aboutToClose (bool yes) { leaving = yes; }      // for an update: nothing may start
     juce::var asItIs();                                  // {sound, locked, phones}, for opening again after a crash
     void comeBack (const juce::var& was, const juce::String& crashedIn);
@@ -109,6 +111,49 @@ private:
     juce::var pack (const Node&);
     void unpack (const StripPtr&, const juce::var&, bool newIds, Node&, juce::StringArray* problems);
 
+    // speaker tuning (Tuning.cpp). A speaker is a monitor mix, or one side of Main
+    struct Tuned                                         // what's been heard of it, and a suggestion that isn't in use yet
+    {
+        std::vector<tune::Curve> spots;                  // from the tuning mic, one for each place it was put
+        tune::Curve noise, checked;
+        std::vector<std::pair<juce::String, tune::Curve>> loops;   // from the singers' own mics, by channel
+        bool warm = false;
+        std::optional<std::vector<tune::Band>> draft;
+    };
+    struct TuneRun                                       // while the test sound is playing
+    {
+        enum Stage { quiet, level, sweeping, sums } stage = quiet;
+        juce::String id, what;                           // sound, ring or check
+        int side = 0, out = -1, at = -1;
+        bool fresh = false;
+        float db = 0, loudest = tune::loudestDb;
+        double rate = 48000;
+        std::vector<int> ins;
+        juce::StringArray mics;
+        std::vector<tune::Band> eq;                      // played through these
+        std::vector<float> room, unit;                   // each mic with nothing playing, and what's playing at full scale
+        std::unique_ptr<Probe> probe;
+        juce::uint32 moved = 0;
+        std::future<std::vector<tune::Heard>> work;
+    };
+    juce::var actTune (const juce::var&);
+    juce::String startTune (const juce::String& id, int side, const juce::String& what, bool fresh);
+    void playTune (std::vector<float>, float db);
+    void mindTune();
+    void finishTune (const std::vector<tune::Heard>&);
+    void endTune (const juce::String& why);
+    std::vector<tune::Band> currentBands (const juce::String& id, int side);
+    void suggestTone (const juce::String& id, int side);
+    std::vector<tune::Curve> loopsNow (const juce::String& id, int side, const std::vector<tune::Band>&, bool* guess = nullptr);
+    void putTuning (const juce::String& id, std::shared_ptr<const Tuning>);
+    juce::var seeTune (const juce::String& id, int side);
+    juce::var tuningVar (const Node&) const;
+    static std::shared_ptr<const Tuning> tuningFrom (const juce::var&);
+    juce::var tunedVar() const;
+    void loadTuned (const juce::var&);
+    juce::var tuneState() const;
+    juce::var tuneProgress() const;
+
     // saving
     juce::var stripVar (const Node&, bool forFile);
     juce::var chainVar (const std::vector<SlotPtr>&);
@@ -181,6 +226,11 @@ private:
     std::atomic<bool> cardLost { false };
     std::vector<double> taps;
     juce::String note;                                   // something to tell Glen, shown once
+    std::map<juce::String, Tuned> tuned;                 // by strip and side
+    std::unique_ptr<TuneRun> tuning;
+    int tuneMic = -1;
+    tune::Curve tuneMicCurve;
+    juce::String tuneMicName, tuneSaid;
     juce::StringArray tried;                             // plugins that opened fine in a separate copy
     juce::String crashedOpening;                         // the plugin that was opening when the program last died
     int nextId = 1;

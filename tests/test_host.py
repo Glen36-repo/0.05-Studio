@@ -1,7 +1,7 @@
-"""The Plugin Host: the same program with --host, a pretend StudioLive 24R and the made-up band on it."""
+"""The Plugin Host: a program of its own, with a pretend StudioLive 24R and the made-up band on it."""
 import json, os, time
 import pytest
-from test_mixer import App, scanned  # noqa: F401
+from test_mixer import HOST, App, scanned  # noqa: F401
 
 
 @pytest.fixture
@@ -10,7 +10,7 @@ def host(tmp_path, scanned):  # noqa: F811
     data.mkdir()
     (data / "plugins.xml").write_text(scanned[0])
     os.symlink(scanned[1], tmp_path / "plugins", target_is_directory=True)
-    a = App(data, extra=("--host",))
+    a = App(data, exe=HOST)
     yield a
     a.kill()
 
@@ -50,7 +50,7 @@ def test_two_racks_never_share_a_way_back(host):
 
 
 def test_no_mixing_and_no_claude(host):
-    for what in ("addMix", "startCheck", "learn", "phones", "soloOut", "buildMix", "bringUp"):
+    for what in ("addMix", "startCheck", "learn", "phones", "soloOut", "buildMix", "bringUp", "learnedSend", "forgetMix", "tuneSound", "tuneMic", "tuneStop"):
         assert not host.do(what, on=True, name="X")["ok"], what
     assert not host.do("taping", main=True)["ok"] and not host.do("speakers", on=True)["ok"]
     for at in ("ch1/send/0", "ch1/pan", "ch1/fx/0", "main/fader"):
