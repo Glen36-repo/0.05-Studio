@@ -142,6 +142,12 @@ int main()
       for (int i = 0; i < 300; ++i) { r.use (i % 2 ? std::vector<std::shared_ptr<Slot>> { r.slot ([] (float x) { return x; }) } : std::vector<std::shared_ptr<Slot>>()); r.e.waitForAudio(); r.e.tidy(); }
       stop = true; t.join(); CHECK (r.finite); }
 
+    // one slow block doesn't make the load jump, but it's remembered for a while
+    { Rig r; r.e.prepare (48000, 64); for (int i = 0; i < 7500; ++i) r.e.timed (0.3f, 64); CHECK (std::abs (r.e.load - 0.3f) < 0.01f); CHECK (std::abs (r.e.worst - 0.3f) < 0.001f);
+      r.e.timed (1.2f, 64); CHECK (r.e.load < 0.31f); CHECK (r.e.worst > 1.1f); CHECK (r.e.late == 1);
+      for (int i = 0; i < 3000; ++i) r.e.timed (0.3f, 64); CHECK (r.e.worst > 1.1f);
+      for (int i = 0; i < 8000; ++i) r.e.timed (0.3f, 64); CHECK (r.e.worst < 0.31f); }
+
     std::cout << ran - bad << " of " << ran << " checks passed\n";
     return bad ? 1 : 0;
 }

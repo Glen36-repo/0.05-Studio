@@ -75,7 +75,7 @@ private:
     void measure (Part&, double secs, double longer = 0);
     void follow();
     void unsettle() { steadyAt = -1; }
-    static constexpr double firstSecs = 8, trackSecs = 60, steadySecs = 10;
+    static constexpr double firstSecs = 8, trackSecs = 60, steadySecs = 10, settleSecs = 45;     // settle: this long after everyone's been heard, it locks the next time everything is where it should be
     bool known (const Part& p) const { return p.level && (p.set || p.heard >= firstSecs); }
     bool sure (const Part& p) const { return p.full || p.skipped || p.byHand; }
     void setLine (const std::vector<Part*>&);
@@ -89,7 +89,7 @@ private:
     std::function<float (const std::string&)> target;
     bool steps_, monitors, built = false;
     std::optional<float> line;
-    double t = 0, dt = 0, thought = -9, builtAt = 0, followedAt = 0, steadyAt = -1;
+    double t = 0, dt = 0, thought = -9, builtAt = 0, followedAt = 0, steadyAt = -1, allHeardAt = -1;
     bool monitorsThere = false;
     bool started = false;
     int step = 0, ticks = 0;

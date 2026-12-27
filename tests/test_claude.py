@@ -78,7 +78,7 @@ def test_it_sees_the_mix_but_no_phone_keys(app, claude):  # noqa: F811
     assert not any(k in json.dumps([m, mon]) for k in keys)
     levels = claude.ok("get_levels", seconds=2)
     bass = next(x for x in levels["levels"] if x["name"] == "BASS")
-    assert -40 < bass["in_dbfs"] < 0 and levels["dropouts"] is not None
+    assert -40 < bass["in_dbfs"] < 0 and levels["dropouts"] is not None and 0 < levels["load_percent"] <= levels["slowest_block_percent"]
 
 
 def test_louder_goes_up_a_bit_at_a_time_and_quieter_goes_straight_there(app, claude):  # noqa: F811

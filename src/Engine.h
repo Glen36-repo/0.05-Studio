@@ -177,7 +177,8 @@ public:
     Param group[numGroups];                              // vocals, guitars, FX
     std::atomic<int> soloOut { -1 }, tone { -1 };
     std::atomic<double> bpm { 120.0 };
-    std::atomic<float> load { 0 };                       // share of the time available, 0 to 1
+    std::atomic<float> load { 0 }, worst { 0 };          // share of the time available, 0 to 1: averaged over about 2 s, and the slowest block of the last 5 to 10
+    void timed (float share, int n);                     // one block took this share of its time
     std::atomic<int> late { 0 };                         // blocks that took too long
     std::atomic<juce::int64> blocks { 0 };
     std::vector<std::unique_ptr<std::atomic<float>>> inputPeaks;
@@ -197,6 +198,7 @@ private:
     std::atomic<Graph*> live { nullptr };
     std::vector<std::pair<std::unique_ptr<Graph>, juce::int64>> old;
     std::atomic<bool> running { false };
+    float worstNow = 0, worstBefore = 0; double worstFor = 0;     // timed
     double sampleRate = 48000;
     int blockSize = 128;
     float fall = 1;

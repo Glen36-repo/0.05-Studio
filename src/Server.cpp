@@ -228,7 +228,7 @@ var Server::loudest (double secs)
         }
     }
     auto* o = new juce::DynamicObject();
-    o->setProperty ("listened_seconds", secs); o->setProperty ("sound_is_on", last["sound"]); o->setProperty ("levels", list); o->setProperty ("load_percent", last["load"]); o->setProperty ("dropouts", last["late"]);
+    o->setProperty ("listened_seconds", secs); o->setProperty ("sound_is_on", last["sound"]); o->setProperty ("levels", list); o->setProperty ("load_percent", last["load"]); o->setProperty ("slowest_block_percent", last["worst"]); o->setProperty ("dropouts", last["late"]);
     auto* a = new juce::DynamicObject();
     a->setProperty ("ok", true); a->setProperty ("answer", var (o));
     return var (a);

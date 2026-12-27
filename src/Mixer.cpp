@@ -789,7 +789,7 @@ var Mixer::meters()
     for (auto* n : const_cast<Graph&> (engine.graph()).all()) for (auto& s : n->chain) if (s->reduction && s->active()) put (less, s->id, std::round (s->less * 10) / 10);
     Array<var> ins;
     for (auto& p : engine.inputPeaks) ins.add (meterDb (*p));
-    return obj ({ { "rev", rev.load() }, { "sound", soundIsOn() }, { "running", engine.isRunning() }, { "load", std::round (engine.load * 1000) / 10 }, { "late", engine.late.load() }, { "strips", o }, { "less", less }, { "ins", ins },
+    return obj ({ { "rev", rev.load() }, { "sound", soundIsOn() }, { "running", engine.isRunning() }, { "load", std::round (engine.load * 1000) / 10 }, { "worst", std::round (engine.worst * 1000) / 10 }, { "late", engine.late.load() }, { "strips", o }, { "less", less }, { "ins", ins },
                   { "off", offTarget }, { "check", soundcheckVar() }, { "tape", tape.progress() } });
 }
 

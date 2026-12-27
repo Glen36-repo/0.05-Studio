@@ -123,8 +123,8 @@ void Soundcheck::measure (Part& p, double secs, double longer)
     size_t recent = 0;
     for (size_t i = db.size(); i-- > 0 && got < std::max (secs, longer);)
         if (db[i] >= cut) { used.push_back (db[i]); got += ds[i]; if (recent == 0 && got >= secs) recent = used.size(); }
-    // the louder of lately and the longer look back: a quiet verse shouldn't turn anyone up
-    if (const Vals lately (used.begin(), used.begin() + (long) recent); recent > 0 && loudness (lately).value_or (-120.0f) > loudness (used).value_or (-120.0f)) used = lately;
+    // the longer look back, or just lately if that's clearly louder: a quiet verse shouldn't turn anyone up
+    if (const Vals lately (used.begin(), used.begin() + (long) recent); recent > 0 && loudness (lately).value_or (-120.0f) > loudness (used).value_or (-120.0f) + driftDb) used = lately;
     p.level = got >= 1.0 ? loudness (used) : std::nullopt;
     if (p.vocal() && used.size() >= 20) p.top = std::max (p.top, percentile (used, 90));
 }
@@ -169,9 +169,11 @@ void Soundcheck::follow()
     if (! ready.empty() && (line || ready.size() >= std::min (base.size(), std::max<size_t> (2, (base.size() + 1) / 2)))) setLine (ready);
     aim (heard);
     const bool there = line && (! monitors || monitorsThere) && std::all_of (all.begin(), all.end(), [this] (auto* p) { return p->done() && sure (*p); });
+    if (! std::all_of (all.begin(), all.end(), [this] (auto* p) { return sure (*p); })) allHeardAt = -1;
+    else if (allHeardAt < 0) allHeardAt = t;
     if (! there) steadyAt = -1;
     else if (steadyAt < 0) steadyAt = t;
-    else if (t - steadyAt >= steadySecs) state = locked;
+    if (there && (t - steadyAt >= steadySecs || t - allHeardAt >= settleSecs)) state = locked;
 }
 
 void Soundcheck::think()
