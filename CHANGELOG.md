@@ -1,5 +1,12 @@
 # Changes
 
+## 0.8.0
+**Updates from inside the program** (Glen, 27/12/2026).
+- It looks on GitHub 15 seconds after it opens. If there's a newer version, Setup gets a dot and an Update button. It only installs when Glen presses it, with the sound off and nothing recording. It downloads, checks the file is the one GitHub lists, asks for the usual Yes to Windows, then closes and opens again. If the answer is No, nothing changes.
+- It needs a read-only GitHub key, pasted once in Setup, as the repo is private. Auto Mix Live on the same PC uses the same one. Windows keeps it scrambled for this user, and it's only ever sent to GitHub.
+- Claude can't update it.
+- After an update, Claude Desktop may need a restart before it can reach the mixer.
+
 ## 0.7.0
 Glen's picks, 27/12/2026.
 - **It opens again by itself after a crash**, with the last mix. If the sound was on it fades back in over 4 seconds, once the sound card is running. If it crashes again within ten minutes it comes back with the sound off, and after the fourth it stays closed. Opening it yourself, or with Windows, still starts with the sound off. A recording that was running is kept but doesn't carry on. It can't help if the program freezes rather than closes. `crash.txt` beside the saved mix says when and in which file it crashed.

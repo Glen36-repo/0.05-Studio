@@ -46,6 +46,8 @@ Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""0.05 Studio Mix Live"" dir=in action=allow protocol=TCP localport=8776-8785 remoteip=localsubnet program=""{app}\0.05 Studio Mix Live.exe"" enable=yes profile=any"; Flags: runhidden; StatusMsg: "Letting the band's phones through the firewall..."; Tasks: firewall
 Filename: "{app}\0.05 Studio Mix Live.exe"; Parameters: "--claude-setup"; Flags: runhidden runasoriginaluser; StatusMsg: "Adding it to Claude..."; Tasks: claude
 Filename: "{app}\0.05 Studio Mix Live.exe"; Description: "Open 0.05 Studio Mix Live now"; Flags: postinstall nowait skipifsilent
+; after an update from inside the program
+Filename: "{app}\0.05 Studio Mix Live.exe"; Flags: nowait runasoriginaluser; Check: Updating
 
 [UninstallRun]
 Filename: "{app}\0.05 Studio Mix Live.exe"; Parameters: "--claude-remove"; Flags: runhidden; RunOnceId: "claude"
@@ -53,6 +55,35 @@ Filename: "{app}\0.05 Studio Mix Live.exe"; Parameters: "--start-with-windows of
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""0.05 Studio Mix Live"""; Flags: runhidden; RunOnceId: "firewall"
 
 [Code]
+{ started by the program itself, see src/Update.h }
+function Updating(): Boolean;
+begin
+  Result := ExpandConstant('{param:update|0}') = '1';
+end;
+
+function InitializeSetup(): Boolean;
+begin
+  { runs once Windows has had its Yes: tells the program it can close }
+  if Updating() then
+    CreateMutex('0.05StudioMixUpdate');
+  Result := True;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  I: Integer;
+begin
+  Result := '';
+  if not Updating() then
+    exit;
+  for I := 1 to 60 do begin
+    if not CheckForMutexes('0.05StudioMixClosing') then
+      exit;
+    Sleep(500);
+  end;
+  Result := '0.05 Studio Mix Live is still open. Close it and try again.';
+end;
+
 function Has(Root: Integer; Key: String): Boolean;
 var V: String;
 begin

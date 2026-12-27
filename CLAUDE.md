@@ -11,6 +11,7 @@ Owner: Glen (bass, sound, lights). Plain, short Australian English on screen. Th
 - Claude Desktop may change everything (Glen, 26/12/2026: "Both mixers, everything"), only through `Mixer::claude` in `src/Claude.cpp`. That includes turning the sound on, output limits (never over -1), the sound card, patching, phones, deleting and saving over scenes. `do_action` passes the screen's own actions on by name, from the list `can`. Lock and Setup's switch stop it, and it can't work either of them. It never sees phone keys.
 - With the sound on, `set_mix` goes 6 dB louder at most in any 10 seconds for each way to a speaker (a channel, its trim, its group and Main share one allowance; so do a send and that speaker), and a level that's off comes in at -20. An unmute fades in over 4 s; Undo, a scene and `do_action` fade up over 10 s whatever rose a long way; plugins and big knobs have no limit. Auto Mix Live's MCP is still read-only.
 - The speakers are only switched when Glen presses it or asks Claude to (`Server::switchSpeakers`): on needs silence, off fades first and leaves the sound off. What gets switched is Home Assistant's job, so no device names here. The webhook address is a password: only in `speakers.json`, home network only, never in state, logs, tests or the repo.
+- It updates only when Glen presses Update, never with the sound on or recording, and Claude can't do it (`src/Update.cpp`). The GitHub key is a password: only in `%LOCALAPPDATA%\0.05\github.key`, scrambled by Windows, sent only to api.github.com, never in state, logs, tests or the repo. Auto Mix Live and DMX Suite share the design, the file and the mutex idea, so change them together.
 - Only Claude Desktop changes the Studio 192's own mixer, through `src/Desk192.cpp` (Glen, 27/12/2026: everything, 48V and preamps included). Nothing in the program does it by itself. Louder fades up, every change is read back, and `undo_192` puts it back. What isn't understood is left alone (docs/STUDIO192.md). A pretend mixer never reaches the real one.
 
 ## Layout
@@ -38,6 +39,9 @@ Owner: Glen (bass, sound, lights). Plain, short Australian English on screen. Th
 - `Mixer::mindCard` looks for a card that's off or has gone, every 5 to 30 s. A file called `card-off` in a pretend mixer's folder switches its card off.
 - Clicks are lost if the screen redraws between press and release: `held` stops that.
 - Instruments are averaged over 0.4 s before the soundcheck sees them, or drums never count as playing.
+
+## Releases
+Set VERSION and CHANGELOG, push, and once that's green push a tag `v` + VERSION. The workflow tests it all again and publishes the release that the Update button finds.
 
 ## Checks
 `ninja -C build && ./build/EngineTests_artefacts/Release/EngineTests && ./build/SoundcheckTests && python -m pytest -q tests`. `python tools/hammer.py` makes random changes for a couple of minutes. Windows-only tests need the pretend ASIO driver (see the workflow).

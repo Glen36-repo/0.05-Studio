@@ -4,12 +4,15 @@ on:
   workflow_dispatch:
   push:
     branches: ["**"]
+    tags: ["v*"]
     paths-ignore: ["**.md", "docs/**"]
 
 jobs:
   windows:
     runs-on: windows-latest
     timeout-minutes: 90
+    permissions:
+      contents: write  # a v* tag publishes a release, once everything has passed
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -67,6 +70,11 @@ jobs:
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "/DAppVersion=$v" "/DExe=$exe" "/DWebView=$w" installer\studio-mix.iss
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
           ./installer/try.ps1 -Setup "dist\0.05-Studio-Mix-Live-Setup-$v.exe"
+          # the same program again, called 99.0.0, for it to update itself to
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "/DAppVersion=99.0.0" "/DExe=$exe" "/DWebView=$w" /Onewer installer\studio-mix.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
+          python installer\try_update.py "dist\0.05-Studio-Mix-Live-Setup-$v.exe" "newer\0.05-Studio-Mix-Live-Setup-99.0.0.exe"
+          if ($LASTEXITCODE -ne 0) { throw "it didn't update itself" }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -77,3 +85,14 @@ jobs:
         with:
           name: studio-mix-live-installer
           path: dist/0.05-Studio-Mix-Live-Setup-*.exe
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $v = (Get-Content VERSION).Trim()
+          if ("v$v" -ne $tag) { throw "the tag is $tag but VERSION is $v" }
+          gh release create $tag "dist\0.05-Studio-Mix-Live-Setup-$v.exe" --title "0.05 Studio Mix Live $v" --notes "What's new: CHANGELOG.md. It isn't signed, so Windows may warn the first time: More info > Run anyway." --verify-tag
+          if ($LASTEXITCODE -ne 0) { throw "the release wasn't made" }

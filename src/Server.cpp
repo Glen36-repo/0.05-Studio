@@ -45,7 +45,9 @@ static var onMessageThread (std::function<var()> f)
 static bool worksWhenLocked (const String& what) { return juce::StringArray { "stop", "lock", "sound", "noted", "previewScene", "crash" }.contains (what); }
 static const char* const lockedText = "The mixer is locked. Unlock it at the top right";
 
-Server::Server (Mixer& m, const juce::File& data, int port, juce::File folder, int port192) : mixer (m), desk (port192), speakers (data), real192 (port192 > 0 || ! (bool) m.state()["pretend"])
+Server::Server (Mixer& m, const juce::File& data, int port, juce::File folder, int port192) : mixer (m), desk (port192), speakers (data),
+    update (data, ! (bool) m.state()["pretend"], { [&m] { return m.whyNotClose(); }, [&m] (bool on) { m.aboutToClose (on); },
+            [] { juce::MessageManager::callAsync ([] { if (auto* a = juce::JUCEApplicationBase::getInstance()) a->quit(); }); }, [&m] { m.changed(); } }), real192 (port192 > 0 || ! (bool) m.state()["pretend"])
 {
     closing = false;
     // Only pages this program served may use it, so a web page open in a browser can't touch the mix.
@@ -62,7 +64,7 @@ Server::Server (Mixer& m, const juce::File& data, int port, juce::File folder, i
     http.set_keep_alive_max_count (100000);
     http.set_tcp_nodelay (true);
 
-    http.Get ("/api/state", [this] (auto&, auto& r) { auto s = mixer.state(); s.getDynamicObject()->setProperty ("screens", screens.load()); s.getDynamicObject()->setProperty ("inWindow", windowed.load()); s.getDynamicObject()->setProperty ("speakers", speakers.toVar()); auto a = addresses(); if ((bool) s["pretend"]) a.append ("127.0.0.1"); s.getDynamicObject()->setProperty ("addresses", a); json (r, s); });
+    http.Get ("/api/state", [this] (auto&, auto& r) { auto s = mixer.state(); s.getDynamicObject()->setProperty ("screens", screens.load()); s.getDynamicObject()->setProperty ("inWindow", windowed.load()); s.getDynamicObject()->setProperty ("speakers", speakers.toVar()); s.getDynamicObject()->setProperty ("update", update.toVar()); auto a = addresses(); if ((bool) s["pretend"]) a.append ("127.0.0.1"); s.getDynamicObject()->setProperty ("addresses", a); json (r, s); });
     http.Get ("/api/meters", [this] (auto&, auto& r) { json (r, mixer.meters()); });
     http.Get ("/api/plugins", [this] (auto&, auto& r) { json (r, mixer.pluginList()); });
     http.Post ("/api/set", [this] (auto& q, auto& r)
@@ -75,9 +77,10 @@ Server::Server (Mixer& m, const juce::File& data, int port, juce::File folder, i
     {
         const var w = juce::JSON::parse (String::fromUTF8 (q.body.data(), (int) q.body.size()));
         if (w.isObject() && mixer.isLocked() && ! worksWhenLocked (w["do"].toString())) { json (r, Mixer::fail (lockedText)); return; }
-        if (const auto what = w["do"].toString(); what == "speakers" || what == "speakersAt")    // waits on the network, so not on the message thread
+        if (const auto what = w["do"].toString(); what == "speakers" || what == "speakersAt" || what == "updateCheck" || what == "updateKey" || what == "updateNow")    // waits on the network, so not on the message thread
         {
-            const auto e = what == "speakers" ? switchSpeakers ((bool) w["on"]) : speakers.use (w["address"]);
+            const auto e = what == "speakers" ? switchSpeakers ((bool) w["on"]) : what == "speakersAt" ? speakers.use (w["address"])
+                : what == "updateCheck" ? update.check() : what == "updateKey" ? update.useKey (w["key"]) : update.install();
             mixer.changed();
             json (r, e.isEmpty() ? juce::JSON::parse ("{\"ok\":true}") : Mixer::fail (e));
             return;

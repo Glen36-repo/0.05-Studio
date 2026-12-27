@@ -890,6 +890,7 @@ var Mixer::act (const var& w)
     const auto done = [this] { dirty = true; ++rev; return good(); };
     const auto name = [&] { return w["name"].toString().trim().substring (0, 18); };
 
+    if (leaving && what != "stop" && what != "noted") return fail ("It's updating. Wait until it opens again");
     if (const auto a = actAuto (w); ! a.isVoid()) return a;
     if (what == "stop" || what == "sound") soundBackBy = 0;
     if (what == "crash" && pretend) { juce::Thread::launch ([] { juce::Thread::sleep (200); volatile int* nowhere = nullptr; *nowhere = 1; }); return good(); }      // for the tests

@@ -331,6 +331,11 @@ const peek = async () => { const id = sceneId; moves = null; const r = await pos
 //---------------------------------------------------------------- Setup
 const option = (v, t, now) => `<option value="${esc(v)}" ${String(v) === String(now) ? 'selected' : ''}>${esc(t)}</option>`;
 const ports = (names, now, pair, none = 'None') => option(-1, none, now) + names.map((n, i) => pair && i + 1 >= names.length ? '' : option(i, pair ? `${i + 1} and ${i + 2}` : n.startsWith(i + 1) ? n : `${i + 1}  ${n}`, now)).join('') + (now >= names.length ? option(now, `${now + 1} (not on this card)`, now) : '');
+const updateHtml = () => {
+  const u = S.update, t = u.state === 'downloading' ? `Downloading ${esc(u.found)}\u2026` : u.state === 'installing' ? 'Say Yes to Windows. The mixer closes, then opens again.' : u.text ? esc(u.text) : u.found ? `${esc(u.found)} is ready. It takes about a minute, and the sound has to be off.` : u.hasKey ? 'Up to date when it last looked.' : 'To get updates from here, paste the read-only GitHub key. Auto Mix Live on this PC uses the same one.';
+  return `<section class="panel col"><div class="row"><h2 class="grow">Version ${esc(S.version)}</h2>${u.on && u.hasKey && !u.state ? '<button class="small" data-do="updateCheck">Look for updates</button>' : ''}</div>
+    ${u.on ? `<span class="${u.text ? 'amber' : 'soft'}">${t}</span>${u.found && !u.state ? `<button class="go" data-do="updateNow" ${S.sound ? 'disabled' : ''}>Update to ${esc(u.found)}</button>` : ''}${!u.hasKey || /key/.test(u.text) ? '<input type="password" id="ghkey" autocomplete="off" spellcheck="false" placeholder="github_pat_\u2026" aria-label="GitHub key">' : ''}` : ''}</section>`;
+};
 const drawSetup = () => {
   const c = S.card, p = S.plugins, on = !!c.name && !c.stopped;
   return `<div class="grow setup scroll" style="display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1.05fr) minmax(0,.9fr);gap:12px;align-items:start">
@@ -351,14 +356,14 @@ const drawSetup = () => {
   <section class="panel col"><div class="row"><h2 class="grow">Claude can change the mix</h2><button class="switch" role="switch" aria-checked="${S.claude.may}" aria-label="Claude can change the mix" data-do="claude"></button></div><span class="soft">${S.claude.may ? 'From Claude Desktop on this PC. It can change everything, and turn the sound on. Levels go up 6 dB at a time, and Undo works. It can change the Studio 192\u2019s own mixer too. This switch and Lock stop it.' : 'Claude can look, but not change anything.'}${S.claude.said ? ' Last thing: it ' + esc(S.claude.said) + '.' : ''}</span></section>
   <section class="panel col"><h2>Speakers</h2>${S.speakers.set ? `<div class="row"><span class="grow soft">On and Off are at the top. They go to Home Assistant at ${esc(S.speakers.at)}, which decides what gets switched.</span><button class="small" data-do="noSpeakers">Remove</button></div>` : '<span class="soft">Turn the speakers on and off from here, through Home Assistant. Paste its webhook address.</span><input type="text" id="hook" autocomplete="off" spellcheck="false" placeholder="http://homeassistant.local:8123/api/webhook/\u2026" aria-label="Webhook address">'}</section>
   <section class="panel col"><div class="row"><h2 class="grow">Open when Windows starts</h2><button class="switch" role="switch" aria-checked="${S.startsUp}" aria-label="Open when Windows starts" data-do="startUp"></button></div><span class="soft">The sound still starts off.</span></section>
-  <span class="soft">Version ${esc(S.version)}</span></div></div>`;
+  ${updateHtml()}</div></div>`;
 };
 
 //---------------------------------------------------------------- drawing
 const busy = () => drag || held || wheeling || (document.activeElement?.closest?.('main') && document.activeElement.matches('input,select'));
 const draw = () => {
   if (!S) return;
-  $('#nav').innerHTML = SCREENS.map((n) => `<button data-view="${n}" ${n === view ? 'aria-current="page"' : ''}>${n}</button>`).join('');
+  $('#nav').innerHTML = SCREENS.map((n) => `<button data-view="${n}" ${n === view ? 'aria-current="page"' : ''}>${n}${n === 'Setup' && S.update.found ? ' <span class="dot" title="There\u2019s an update"></span>' : ''}</button>`).join('');
   foot(); head();
   if (busy()) return;
   const main = $('#main'), spots = $$('.scroll,.strips,.list,.moves', main).map((e) => [e.scrollTop, e.scrollLeft]), was = main.dataset.view, f = document.activeElement?.dataset, key = f && Object.entries(f).map(([k, v]) => `[data-${k}="${CSS.escape(v)}"]`).join('');
@@ -502,6 +507,7 @@ const DO = {
   sound: () => act('sound', { on: !S.sound }), stop: () => act('stop'), undo: () => act('undo'), noted: () => act('noted'),
   lock: async () => { await act('lock', { on: !locked }); say(locked ? 'Locked, for Claude too. STOP still works.' : ''); },
   startUp: () => act('startUp', { on: !S.startsUp }), noSpeakers: () => act('speakersAt', { address: '' }),
+  updateCheck: async () => { say('Looking\u2026'); const r = await act('updateCheck'); if (r.ok) { await refresh(); say(S.update.found ? `${S.update.found} is ready.` : 'You have the newest.'); } }, updateNow: () => act('updateNow'),
   speakers: async (b) => {
     const on = b.dataset.on === '1';
     if (!on && S.sound && !await sure('Turn the speakers off?', 'The sound fades out first, and stays off.', 'Turn them off')) return;
@@ -574,6 +580,7 @@ document.addEventListener('change', (e) => {
   if (el.dataset.edit) { const [id, what] = el.dataset.edit.split(':'); act('edit', { id, [what]: what === 'name' ? v.toUpperCase() : what === 'part' ? v : +v }); }
   else if (el.id === 'tseek') act('seek', { to: +v });
   else if (el.id === 'hook') { if (v.trim()) act('speakersAt', { address: v }).then((r) => r.ok && say('Saved. On and Off are at the top.')); }
+  else if (el.id === 'ghkey') { if (v.trim()) act('updateKey', { key: v }).then((r) => r.ok && say('Saved. It looks for updates each time it opens.')); }
   else if (el.id === 'solo') act('soloOut', { out: +v });
   else if (el.id === 'card' && v !== '') act('card', S.card.cards[v]);
 });

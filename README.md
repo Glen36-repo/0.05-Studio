@@ -28,6 +28,9 @@ Setup takes the address of a Home Assistant webhook, like `http://homeassistant.
 ## If it crashes
 It opens again by itself with the last mix, and the sound fades back in if it was on. Twice within ten minutes and the sound stays off until you turn it on. Close it from its window and it stays closed.
 
+## Updates
+Paste a GitHub key in Setup, once: a fine-grained one, read-only, Contents only, for 0.05-Studio, 0.05-auto-mix and DMX Suite's repo. Then Setup shows when there's a newer version, and one button installs it.
+
 ## Claude
 Tick it in the installer, then restart Claude Desktop. Ask things like "turn Jamie's guitar down a bit in Stew's monitor" or "what's Pro-Q doing on my bass?". Claude can't hear: it goes by levels, names and numbers, and what you tell it. It can change everything, the sound and output limits included. Setup has a switch to make it look only, and Lock stops it too.
 

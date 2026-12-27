@@ -3,6 +3,7 @@
 #include "Mixer.h"
 #include "Desk192.h"
 #include "Speakers.h"
+#include "Update.h"
 #include <httplib.h>
 #include <thread>
 
@@ -20,6 +21,7 @@ private:
     Mixer& mixer;
     Desk192 desk;
     Speakers speakers;
+    Update update;
     juce::CriticalSection switching;                     // one at a time
     bool real192;                                        // a pretend mixer never touches the real one
     httplib::Server http;

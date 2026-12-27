@@ -26,6 +26,8 @@ public:
     bool claudeMayChange() { const juce::ScopedLock l (lock); return claudeMay; }
     void tell (const juce::String& did);                 // shows Glen what Claude just did
     void saveNow();
+    juce::String whyNotClose() { const juce::ScopedLock l (lock); return soundIsOn() || soundBackBy != 0 ? "Turn the sound off first" : tape.recording() ? "Stop recording first" : tape.playing() ? "Stop playing first" : ""; }
+    void aboutToClose (bool yes) { leaving = yes; }      // for an update: nothing may start
     juce::var asItIs();                                  // {sound, locked, phones}, for opening again after a crash
     void comeBack (const juce::var& was, const juce::String& crashedIn);
     void changed() { ++rev; }                            // something the screen shows, kept elsewhere
@@ -143,6 +145,7 @@ private:
     double guardLeft = 0;
     std::map<int, double> fullFor;
     int phonePort = 0;
+    std::atomic<bool> leaving { false };
     juce::uint32 soundBackBy = 0;                        // after a crash: the sound comes back once the card runs, if it does by then
     bool claudeMay = true, locked = false;
     juce::String claudeSaid;
