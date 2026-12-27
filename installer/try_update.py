@@ -50,6 +50,10 @@ def installed():
         return winreg.QueryValueEx(k, "DisplayVersion")[0]
 
 
+def copies():
+    return subprocess.run(["tasklist", "/FI", "IMAGENAME eq 0.05 Studio Mix Live.exe", "/FO", "CSV", "/NH"], capture_output=True, text=True).stdout
+
+
 def main():
     setup, newer = (Path(a).resolve() for a in sys.argv[1:3])
 
@@ -110,15 +114,24 @@ def main():
     s = call("/api/state")
     assert s["host"] == HOST, "the wrong one opened again"
     assert not s["sound"] and "crashed" not in (s["note"] or ""), "it took the update for a crash"
-    names = subprocess.run(["tasklist", "/FI", "IMAGENAME eq 0.05 Studio Mix Live.exe", "/FO", "CSV", "/NH"], capture_output=True, text=True).stdout
+    names = copies()
     assert names.count("0.05 Studio Mix Live.exe") == 2, "there should be the mixer and its watcher: " + names
     print("updated itself from", first, "to", installed())
     subprocess.run(["taskkill", "/IM", "0.05 Studio Mix Live.exe"], capture_output=True)
     wait("it to close", lambda: not (DATA / "running.json").exists(), 30)
-    time.sleep(3)
+    try:                                                    # it lets go of its file a while after that, and until then it can't be removed
+        wait("every copy to end", lambda: "0.05 Studio Mix Live.exe" not in copies(), 60)
+    except SystemExit:
+        print(subprocess.run(["powershell", "-Command", "Get-CimInstance Win32_Process | ? Name -like '0.05*' | % { \"$($_.ProcessId) $($_.CommandLine)\" }"], capture_output=True, text=True).stdout)
+        raise
     remove = APP.parent / "unins000.exe"
-    subprocess.run([str(remove), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], check=True)
-    wait("it to be uninstalled", lambda: not APP.exists() and not remove.exists(), 60)      # it carries on from a copy of itself after the first one ends
+    log = Path(os.environ["TEMP"]) / "studio-remove.log"
+    subprocess.run([str(remove), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", f"/LOG={log}"], check=True)
+    try:                                                    # it carries on from a copy of itself after the first one ends
+        wait("it to be uninstalled", lambda: not APP.exists() and not remove.exists(), 60)
+    except SystemExit:
+        print(log.read_text(errors="replace")[-4000:] if log.exists() else "no log")
+        raise
     time.sleep(3)
 
 
