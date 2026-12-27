@@ -25,7 +25,7 @@ class Pretend192:
             "global": {"values": {"samplerate": "44.1 kHz", "phones1_src": 0, "phones2_src": 0.125, "spdif_src": 1}}}, "shared": {"strings": []}}
         for i in (*range(9, 11), *range(27, 35)):                   # linked, and panned apart
             self.tree["children"]["line"]["children"][f"ch{i}"]["values"].update(link=1, pan=(i + 1) % 2)
-        self.got, self.stuck, self.quiet = [], set(), False
+        self.got, self.stuck, self.quiet, self.address, self.asked, self.live = [], set(), False, 0x69, [], None
         self.s = socket.create_server(("127.0.0.1", 0))
         self.port = self.s.getsockname()[1]
         threading.Thread(target=self.serve, daemon=True).start()
@@ -51,7 +51,7 @@ class Pretend192:
 
     def talk(self, c):
         def send(code, data):
-            c.sendall(MAGIC + struct.pack("<H", 6 + len(data)) + code + b"\x69\x00\x68\x00" + data)
+            c.sendall(MAGIC + struct.pack("<H", 6 + len(data)) + code + struct.pack("<H", to) + b"\x68\x00" + data)
         buf = b""
         try:
             while True:
@@ -62,21 +62,25 @@ class Pretend192:
                 while len(buf) >= 6 and len(buf) >= 6 + struct.unpack_from("<H", buf, 4)[0]:
                     n = 6 + struct.unpack_from("<H", buf, 4)[0]
                     p, buf = buf[:n], buf[n:]
-                    assert p[:4] == MAGIC and p[8:12] == b"\x68\x00\x69\x00"
+                    assert p[:4] == MAGIC and p[8:10] == b"\x68\x00"
+                    to = struct.unpack_from("<H", p, 10)[0]
                     code, data = p[6:8], p[12:]
                     if code == b"JM":
                         assert struct.unpack_from("<I", data)[0] == len(data) - 4
                         q = json.loads(data[4:])
                         assert q["id"] == "Subscribe" and q["clientEncoding"] == 23117
                         send(b"JM", struct.pack("<I", 27) + b'{"id": "SubscriptionReply"}')
-                        if not self.quiet:
-                            z = zlib.compress(json.dumps(self.tree).encode())
-                            whole = MAGIC + struct.pack("<H", 10 + len(z)) + b"ZM\x69\x00\x68\x00" + struct.pack("<I", len(z)) + z
+                        self.asked.append(to)
+                        tree = {self.address: self.tree, 0x65: {"id": "UpdateMidiEndpoints"}, 0x67: self.live}.get(to)
+                        if tree and not self.quiet:
+                            z = zlib.compress(json.dumps(tree).encode())
+                            whole = MAGIC + struct.pack("<H", 10 + len(z)) + b"ZM" + struct.pack("<H", to) + b"\x68\x00" + struct.pack("<I", len(z)) + z
                             for i in range(0, len(whole), 700):          # in bits, as a network does
                                 c.sendall(whole[i:i + 700])
                     elif code == b"PV":
                         key, v = data[:-7].decode(), struct.unpack("<f", data[-4:])[0]
                         assert data[-7:-4] == b"\0\0\0"
+                        assert to == self.address
                         self.got.append((key, v))
                         if key not in self.stuck:
                             d, name = self.node(key)
@@ -132,6 +136,20 @@ def test_a_linked_pair_moves_together(desk):
     assert v("line/ch30/aux1") == pytest.approx(0.735) and v("line/ch31/mute") == 0 and v("line/ch27/pan") == 0
     c.ok("set_192", changes=[{"setting": "line/ch33/mute", "to": 1}])       # by its full name, just that one
     assert v("line/ch34/mute") == 0
+
+
+def test_it_finds_the_mixer_when_its_address_changes(desk):
+    c = desk.claude
+    c.ok("get_192")
+    assert desk.asked == [0x69]
+    desk.live = {"id": "Synchronize", "children": {k: desk.tree["children"][k] for k in ("line", "main")}}     # a StudioLive on the same PC isn't it
+    for new in (0x66, 0x73):
+        desk.address, desk.asked = new, []
+        assert c.ok("set_192", changes=[{"channel": "Mic 1", "control": "mute", "to": new == 0x66}])["all_took"]
+        assert desk.value("line/ch1/mute") == (new == 0x66)
+        desk.asked = []
+        c.ok("get_192")
+        assert desk.asked == [new]                                  # it remembers
 
 
 def test_louder_fades_up(desk):

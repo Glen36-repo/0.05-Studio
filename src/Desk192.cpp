@@ -36,33 +36,34 @@ float Desk192::toRaw (float v)
 }
 
 //---------------------------------------------------------------- packets
-// "UC", 00 01, length, a two letter code, who from (68 00, us), who to (69 00, the 192's mixer), then the data
-juce::MemoryBlock Desk192::packet (const char* code, const void* data, size_t size)
+// "UC", 00 01, length, a two letter code, who from (68 00, us), who to (the 192's mixer, whose number changes), then the data
+juce::MemoryBlock Desk192::packet (int to, const char* code, const void* data, size_t size)
 {
     juce::MemoryOutputStream o;
     o.write ("UC\0\1", 4);
     o.writeShort ((short) (6 + size));
     o.write (code, 2);
-    o.write ("\x68\0\x69\0", 4);
+    o.write ("\x68\0", 2);
+    o.writeShort ((short) to);
     o.write (data, size);
     return o.getMemoryBlock();
 }
 
-static juce::MemoryBlock words (const String& text)
+static juce::MemoryBlock words (int to, const String& text)
 {
     juce::MemoryOutputStream o;
     o.writeInt ((int) text.getNumBytesAsUTF8());
     o.write (text.toRawUTF8(), text.getNumBytesAsUTF8());
-    return Desk192::packet ("JM", o.getData(), o.getDataSize());
+    return Desk192::packet (to, "JM", o.getData(), o.getDataSize());
 }
 
-static juce::MemoryBlock value (const String& key, float to)
+static juce::MemoryBlock value (int to, const String& key, float v)
 {
     juce::MemoryOutputStream o;
     o.write (key.toRawUTF8(), key.getNumBytesAsUTF8());
     o.write ("\0\0\0", 3);
-    o.writeFloat (to);
-    return Desk192::packet ("PV", o.getData(), o.getDataSize());
+    o.writeFloat (v);
+    return Desk192::packet (to, "PV", o.getData(), o.getDataSize());
 }
 
 static void flatten (const var& node, const String& at, Desk192::State& s, int deep = 0)
@@ -120,46 +121,78 @@ int Desk192::findPort() const
 
 static bool sendAll (juce::StreamingSocket& s, const juce::MemoryBlock& b) { return s.write (b.getData(), (int) b.getSize()) == (int) b.getSize(); }
 
-String Desk192::signOn (juce::StreamingSocket& s, State& state)
+namespace
 {
-    const int port = findPort();
-    if (port == 0) return "PreSonus's service isn't running on this PC, so the Studio 192's own mixer can't be reached. Open Universal Control and try again";
-    if (! s.connect ("127.0.0.1", port, 2000)) return "The Studio 192's own mixer can't be reached. Check that Universal Control is open";
-    if (! sendAll (s, words (juce::JSON::toString (obj ({ { "id", "Subscribe" }, { "clientName", "Studio Mix Live" }, { "clientInternalName", "ucapp" }, { "clientType", "PC" }, { "clientDescription", "Studio Mix Live" },
-                                                             { "clientIdentifier", "studio-mix-live" }, { "clientOptions", "perm users" }, { "clientEncoding", 23117 } }), true)))) return "The Studio 192's own mixer hung up";
+// One connection, asking one address if it's the 192's mixer.
+struct Call
+{
+    std::unique_ptr<juce::StreamingSocket> s = std::make_unique<juce::StreamingSocket>();
+    int to = 0;
+    bool open = false;
     juce::MemoryBlock got;
-    const auto until = juce::Time::getMillisecondCounter() + 4000;
-    while (juce::Time::getMillisecondCounter() < until && got.getSize() < (4 << 20))
+
+    bool start (int port, int address)
     {
-        const int ready = s.waitUntilReady (true, 200);
-        if (ready < 0) break;
-        if (ready == 0) continue;
+        to = address;
+        return open = s->connect ("127.0.0.1", port, 2000)
+            && sendAll (*s, words (to, juce::JSON::toString (obj ({ { "id", "Subscribe" }, { "clientName", "Studio Mix Live" }, { "clientInternalName", "ucapp" }, { "clientType", "PC" }, { "clientDescription", "Studio Mix Live" },
+                                                                    { "clientIdentifier", "studio-mix-live" }, { "clientOptions", "perm users" }, { "clientEncoding", 23117 } }), true)));
+    }
+
+    // Reads what's come. True once it's the settings of a Studio 192: a StudioLive's look much the same, but it has no headphone sources.
+    bool settings (int wait, Desk192::State& state)
+    {
+        if (! open) return false;
+        const int ready = s->waitUntilReady (true, wait);
+        if (ready == 0) return false;
         char some[16384];
-        const int n = s.read (some, sizeof (some), false);
-        if (n <= 0) break;
+        const int n = ready < 0 ? -1 : s->read (some, sizeof (some), false);
+        if (n <= 0 || got.getSize() > (4 << 20)) return open = false;
         got.append (some, (size_t) n);
-        for (;;)
+        while (got.getSize() >= 12)
         {
             const auto* d = static_cast<const juce::uint8*> (got.getData());
-            if (got.getSize() < 12) break;
-            if (std::memcmp (d, "UC\0\1", 4) != 0) return "The Studio 192 answered in a way this program doesn't know";
+            if (std::memcmp (d, "UC\0\1", 4) != 0) return open = false;
             const size_t whole = 6u + juce::ByteOrder::littleEndianShort (d + 4);
             if (got.getSize() < whole) break;
             // 12 bytes of header, 4 of length, then it's zipped
-            if (std::memcmp (d + 6, "ZM", 2) == 0 && whole > 16 && unpack (d + 16, whole - 16, state) && state.has ("line/ch1/volume") && state.has ("main/ch1/volume")) return {};
+            if (std::memcmp (d + 6, "ZM", 2) == 0 && whole > 16 && Desk192::unpack (d + 16, whole - 16, state) && state.has ("line/ch1/volume") && state.has ("main/ch1/volume") && state.has ("global/phones1_src")) return true;
             got.removeSection (0, whole);
         }
+        return false;
+    }
+};
+}
+
+// The mixer's address changes when Universal Control restarts (69, then 66), and nothing says what it is. So the last one
+// that worked is tried first, then the ones around it, a few at a time.
+String Desk192::signOn (std::unique_ptr<juce::StreamingSocket>& s, State& state)
+{
+    const int port = findPort();
+    if (port == 0) return "PreSonus's service isn't running on this PC, so the Studio 192's own mixer can't be reached. Open Universal Control and try again";
+    std::vector<std::vector<int>> goes { { address } };
+    for (int first = 0x64; first < 0x78; first += 4) goes.push_back ({ first, first + 1, first + 2, first + 3 });
+    bool reached = false;
+    for (auto& go : goes)
+    {
+        std::vector<Call> calls (go.size());
+        for (size_t i = 0; i < go.size(); ++i) reached = calls[i].start (port, go[i]) || reached;
+        if (! reached) return "The Studio 192's own mixer can't be reached. Check that Universal Control is open";
+        const auto until = juce::Time::getMillisecondCounter() + 1500;
+        while (juce::Time::getMillisecondCounter() < until && std::any_of (calls.begin(), calls.end(), [] (auto& c) { return c.open; }))
+            for (auto& c : calls)
+                if (c.settings (20, state)) { address = c.to; s = std::move (c.s); return {}; }
     }
     return "The Studio 192 didn't send its settings. Check that it's switched on and showing in Universal Control";
 }
 
-String Desk192::read (State& state) { juce::StreamingSocket s; return signOn (s, state); }
+String Desk192::read (State& state) { std::unique_ptr<juce::StreamingSocket> s; return signOn (s, state); }
 
 // Sends the changes, then signs on again to see what the 192 really has now.
 String Desk192::change (const Moves& moves, State& before, State& after)
 {
     {
-        juce::StreamingSocket s;
+        std::unique_ptr<juce::StreamingSocket> s;
         if (const auto e = signOn (s, before); e.isNotEmpty()) return e;
         for (auto& m : moves) if (! before.has (m.key)) return "The Studio 192 has no " + m.key + ". Nothing was changed";
         // Louder is faded up over up to 4 seconds, preamps too. Everything else goes straight there.
@@ -171,14 +204,14 @@ String Desk192::change (const Moves& moves, State& before, State& after)
         {
             const float from = juce::jmax (-40.0f, in (m, before.at (m.key))), rise = in (m, m.to) - from;
             if (m.level && rise > 1) { rising.push_back ({ m, from }); secs = juce::jmax (secs, juce::jmin (4.0f, rise / 12)); }
-            else if (! sendAll (s, value (m.key, m.to))) return "The Studio 192 hung up part way. Look at it again before changing more";
+            else if (! sendAll (*s, value (address, m.key, m.to))) return "The Studio 192 hung up part way. Look at it again before changing more";
         }
         const int steps = (int) std::ceil (secs * 15);
         for (int i = 1; i <= steps; ++i)
         {
             for (auto& [m, from] : rising)
-                if (! sendAll (s, value (m.key, i == steps ? m.to : out (m, from + (in (m, m.to) - from) * (float) i / (float) steps)))) return "The Studio 192 hung up part way. Look at it again before changing more";
-            if (i % 15 == 0) sendAll (s, packet ("KA", nullptr, 0));
+                if (! sendAll (*s, value (address, m.key, i == steps ? m.to : out (m, from + (in (m, m.to) - from) * (float) i / (float) steps)))) return "The Studio 192 hung up part way. Look at it again before changing more";
+            if (i % 15 == 0) sendAll (*s, packet (address, "KA", nullptr, 0));
             juce::Thread::sleep (66);
         }
         juce::Thread::sleep (300);

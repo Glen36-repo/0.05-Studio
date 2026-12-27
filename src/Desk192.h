@@ -4,6 +4,7 @@
 #pragma once
 #include <juce_core/juce_core.h>
 #include <map>
+#include <memory>
 #include <vector>
 
 class Desk192
@@ -29,7 +30,7 @@ public:
         float at (const juce::String& key, float otherwise = 0) const { const auto i = numbers.find (key); return i == numbers.end() ? otherwise : i->second; }
         bool has (const juce::String& key) const { return numbers.count (key) > 0; }
     };
-    static juce::MemoryBlock packet (const char* code, const void* data, size_t size);
+    static juce::MemoryBlock packet (int to, const char* code, const void* data, size_t size);
     static bool unpack (const void* zipped, size_t size, State& into);      // the block that holds every setting
 
 private:
@@ -37,12 +38,13 @@ private:
     using Moves = std::vector<Move>;
 
     int findPort() const;
-    juce::String signOn (juce::StreamingSocket&, State&);
+    juce::String signOn (std::unique_ptr<juce::StreamingSocket>&, State&);
     juce::String read (State&);
     juce::String change (const Moves&, State& before, State& after);
     juce::var changed (const Moves&, const State& before, const State& after, juce::String& did);
 
     int fixed;
+    int address = 0x69;                                  // the mixer's, as last found
     juce::CriticalSection busy;
     std::vector<Moves> undos;
 };

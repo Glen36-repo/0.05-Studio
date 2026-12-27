@@ -3,7 +3,7 @@
 Not documented by PreSonus. Worked out on the studio PC, with Glen's OK, by recording Universal Control as the 192 was switched off and on. Reading is proven on the real one. Changing is proven for a fader, a send, a send mute, mute and pan, on DAW 8 only. Main, preamps, 48V, headphones and modes should work the same way, but haven't been tried.
 
 - PreSonusHardwareAccessService listens on a TCP port that changes (49668, then 49669). `Desk192::findPort` looks up what that process listens on. 127.0.0.1 works.
-- Packet: `UC 00 01`, length (LE 16 bit, 6 + data), 2 letter code, who from, who to, data. We're `68 00`, the 192's mixer is `69 00`. Sent to `65 00` (as for the StudioLive) it signs on, but no settings come.
+- Packet: `UC 00 01`, length (LE 16 bit, 6 + data), 2 letter code, who from, who to, data. We're `68 00`. **The 192's mixer changes its number**: `69 00` in the morning, `66 00` after Universal Control restarted. Nothing found says what it is, so `signOn` tries the last one that worked, then 64 to 77 (hex), and takes the one whose settings are a Studio 192's. The others: 65 answers UpdateMidiEndpoints, 67 UpdateDevices, the rest nothing.
 - Sign on: `JM`, JSON length (LE 32 bit), Subscribe with clientInternalName `ucapp`, clientType `PC`, clientOptions `perm users`, clientEncoding 23117 ("ZM"). Nothing else is needed to read.
 - Settings: one `ZM`, 4 byte length, zlib, JSON with id `Synchronize`. 3,318 of them, in about 0.3 s, all 0 to 1.
 - A change: `PV`, name, 3 zero bytes, LE float. It's sent back in 0.1 to 0.7 s.
