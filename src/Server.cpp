@@ -45,7 +45,7 @@ static var onMessageThread (std::function<var()> f)
 static bool worksWhenLocked (const String& what) { return juce::StringArray { "stop", "lock", "sound", "noted", "previewScene" }.contains (what); }
 static const char* const lockedText = "The mixer is locked. Unlock it at the top right";
 
-Server::Server (Mixer& m, int port, juce::File folder) : mixer (m)
+Server::Server (Mixer& m, int port, juce::File folder, int port192) : mixer (m), desk (port192), real192 (port192 > 0 || ! (bool) m.state()["pretend"])
 {
     closing = false;
     // Only pages this program served may use it, so a web page open in a browser can't touch the mix.
@@ -86,6 +86,18 @@ Server::Server (Mixer& m, int port, juce::File folder) : mixer (m)
         {
             const double secs = w["with"].hasProperty ("seconds") ? juce::jlimit (1.0, 10.0, (double) w["with"]["seconds"]) : 3.0;
             json (r, loudest (secs));
+            return;
+        }
+        if (Desk192::knows (w["tool"]))                  // waits on the network, so not on the message thread
+        {
+            const bool looks = w["tool"].toString() == "get_192";
+            if (! looks && ! mixer.claudeMayChange()) { json (r, Mixer::fail ("Glen has set Claude to look only, in Setup")); return; }
+            if (! looks && mixer.isLocked()) { json (r, Mixer::fail ("The mixer is locked. Glen can unlock it at the top right")); return; }
+            if (! real192) { json (r, Mixer::fail ("This is the pretend mixer, so it leaves the Studio 192 alone")); return; }
+            String did;
+            const auto a = desk.ask (w, did);
+            if (did.isNotEmpty()) mixer.tell (did);
+            json (r, a);
             return;
         }
         if (w["tool"].toString() == "add_plugin" && ! mixer.isLocked())

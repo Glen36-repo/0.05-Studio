@@ -60,7 +60,7 @@ def moves(*m):
 
 def test_it_speaks_the_language(app, claude):  # noqa: F811
     tools = {t["name"]: t for t in claude.ask("tools/list")["result"]["tools"]}
-    assert len(tools) == 24 and tools["set_mix"]["inputSchema"]["required"] == ["changes"] and tools["get_mix"]["annotations"]["readOnlyHint"] and not tools["set_mix"]["annotations"]["readOnlyHint"]
+    assert len(tools) == 27 and tools["set_mix"]["inputSchema"]["required"] == ["changes"] and tools["get_mix"]["annotations"]["readOnlyHint"] and not tools["set_mix"]["annotations"]["readOnlyHint"]
     assert claude.ask("ping")["result"] == {}
     assert claude.ask("resources/list")["error"]["code"] == -32601
     assert claude.ask("tools/call", name="format_disk", arguments={})["error"]["code"] == -32602

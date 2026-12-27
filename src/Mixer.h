@@ -23,6 +23,8 @@ public:
     juce::var act (const juce::var& what);               // {do: "addPlugin", ...}, message thread. {ok, error, ...}
     bool soundIsOn() const { return engine.sound.get() > 0.5f; }
     bool isLocked() { const juce::ScopedLock l (lock); return locked; }
+    bool claudeMayChange() { const juce::ScopedLock l (lock); return claudeMay; }
+    void tell (const juce::String& did);                 // shows Glen what Claude just did
     void saveNow();
     juce::var claude (const juce::var& request);         // {tool, with}, message thread (Claude.cpp). {ok, answer} or {ok, error}
 
@@ -135,7 +137,6 @@ private:
     double guardLeft = 0;
     std::map<int, double> fullFor;
     int phonePort = 0;
-    void tell (const juce::String& did);                 // shows Glen what Claude just did
     bool claudeMay = true, locked = false;
     juce::String claudeSaid;
     int claudeCount = 0;

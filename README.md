@@ -26,7 +26,7 @@ Kept in Music, 0.05 Studio Mix Live, a folder for each. The band's mics are off 
 Tick it in the installer, then restart Claude Desktop. Ask things like "turn Jamie's guitar down a bit in Stew's monitor" or "what's Pro-Q doing on my bass?". Claude can't hear: it goes by levels, names and numbers, and what you tell it. It can change everything, the sound and output limits included. Setup has a switch to make it look only, and Lock stops it too.
 
 ## Not in this version
-The room mic and FOH level step that Auto Mix Live has, as the Studio 192 has no input left for a mic. A foot pedal. The Studio 192's preamps are still set in Universal Control.
+The room mic and FOH level step that Auto Mix Live has, as the Studio 192 has no input left for a mic. A foot pedal. The Studio 192's own mixer and preamps aren't on the screen: set them in Universal Control, or ask Claude.
 
 ## Building
 CMake 3.22+ and Visual Studio 2022 with C++. `.github/workflows/build.yml` has every step, including the WebView2 package. On Linux it builds and runs with a pretend sound card: `cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && ninja -C build && python -m pytest tests`.

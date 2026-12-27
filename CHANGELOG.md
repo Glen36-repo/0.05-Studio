@@ -1,5 +1,11 @@
 # Changes
 
+## 0.5.0
+Claude can see and change the Studio 192's own mixer, the one in Universal Control (27/12/2026, Glen's choice).
+- Every input's fader, mute, solo, pan, preamp gain and 48V, how much goes to each mix, the mixes, Main, what the headphones hear, and the gates, compressors, EQs and limiters. Louder fades up over up to 4 seconds. Each change is read back, so Claude says what really happened, and it can undo its own.
+- Scenes, mute groups, linking and resets are left to Universal Control. dB under -9 is a close guess.
+- Lock and Setup's switch stop it. Reading was tried on the real 192. Changing has only been tried on a made-up one so far.
+
 ## 0.4.2
 - The installer connects newer versions of the Claude app too. They keep their settings in a different folder (`Claude-Data`), so 0.4.1 never showed up in Claude on the studio PC.
 

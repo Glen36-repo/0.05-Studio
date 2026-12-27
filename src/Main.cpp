@@ -123,7 +123,7 @@ public:
         mixer = std::make_unique<Mixer> (folder, pretend, after ("--plugins"));
         const auto web = after ("--web");
         const auto port = after ("--port");
-        server = std::make_unique<Server> (*mixer, port.isEmpty() ? 8775 : port.getIntValue(), web.isEmpty() ? File() : File::getCurrentWorkingDirectory().getChildFile (web));
+        server = std::make_unique<Server> (*mixer, port.isEmpty() ? 8775 : port.getIntValue(), web.isEmpty() ? File() : File::getCurrentWorkingDirectory().getChildFile (web), after ("--desk192").getIntValue());
         folder.getChildFile ("port.txt").replaceWithText (String (server->port()));
         if (! a.contains ("--no-window")) window = std::make_unique<MainWindow> (*mixer, *server, folder);
     }
