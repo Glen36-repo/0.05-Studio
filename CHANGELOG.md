@@ -1,5 +1,8 @@
 # Changes
 
+## Next version
+- The mixer keeps looking for updates while it's open, every four hours. Before, it only looked once, after opening.
+
 ## 0.10.0
 **Tune: even out each speaker** (Glen, 27/12/2026). A new screen, for each side of Main and each monitor.
 - **Tone**: plays a test sound through one speaker, listens with the tuning mic, and suggests an EQ. Measure a few spots and it averages them. It mostly turns down what's too loud: a lift is 3 dB at most and never narrow, and nothing is lifted where the speaker doesn't play. Load the mic's own .txt file to make the top end right.
