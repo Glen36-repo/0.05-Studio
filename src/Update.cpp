@@ -209,10 +209,14 @@ Update::Update (const File& folder, bool real, Hooks h) : s (std::make_shared<St
     if (! s->on) return;
     std::thread ([s = s]
     {
-        for (int i = 0; i < 150 && ! s->stop; ++i) juce::Thread::sleep (100);
-        if (s->stop) return;
-        const auto e = s->look();
-        if (! s->stop && s->state == 0) s->say (e);
+        for (int tenths = 150; ; tenths = 4 * 36000)      // 15 s after opening, then every four hours: it can stay open for days
+        {
+            for (int i = 0; i < tenths && ! s->stop; ++i) juce::Thread::sleep (100);
+            if (s->stop) return;
+            if (s->state != 0) continue;
+            const auto e = s->look();
+            if (! s->stop && s->state == 0) s->say (e);
+        }
     }).detach();
 }
 

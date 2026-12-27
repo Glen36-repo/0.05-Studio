@@ -8,6 +8,7 @@
 - Reset starts the peak and the counts again, and works when it's locked. So does turning the sound on, or changing the card.
 - In and Out are worked out from when each block of sound turns up, as the sound card's driver doesn't say. Not tried yet on the real 24R.
 - It takes over from Load at the top and Dropouts in Setup.
+- It keeps looking for updates while it's open, every four hours. Before, it only looked once, after opening.
 
 ## 0.1.0
 **The Plugin Host, for gigs** (Glen, 27/12/2026: "I want our version of SuperRack"). It's its own program, beside Studio Mix Live, with its own installer, settings and updates.

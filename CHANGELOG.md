@@ -8,6 +8,7 @@
 - Reset starts the peak and the counts again, and works when it's locked. So does turning the sound on, or changing the card.
 - In and Out are worked out from when each block of sound turns up, as the sound card's driver doesn't say. Not tried yet on the real Studio 192.
 - It takes over from Load at the top and Dropouts in Setup. Claude can read the counts too.
+- The mixer keeps looking for updates while it's open, every four hours. Before, it only looked once, after opening.
 
 ## 0.10.0
 **Tune: even out each speaker** (Glen, 27/12/2026). A new screen, for each side of Main and each monitor.
