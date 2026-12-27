@@ -93,3 +93,6 @@ nav button { padding: 0 13px; } #autobtn { background: var(--hot); border-color:
 .take { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--edge); } .playing { padding: 14px; border-radius: 8px; background: #2a2612; border: 1px solid #5a4c18; } #tseek { width: 100%; height: 40px; margin: 6px 0 0; accent-color: var(--hot); min-height: 0; }
 .qr { background: #fff; border-radius: 12px; padding: 4px; width: min(320px, 60vw); align-self: center; color: #08080b; text-align: center; } .qr svg { display: block; width: 100%; height: auto; }
 .plugs button:hover, .card .title:is(button):hover { border-color: var(--hot); } button.title { border: 0; background: none; padding: 0; min-height: 0; text-align: left; } button.title:hover { text-decoration: underline; } button.open { background: var(--hot); border-color: var(--hot); color: var(--bg); }
+
+.route { flex: none; padding: 6px 4px 0; text-align: center; font-size: 12px; font-weight: 700; color: var(--soft); white-space: nowrap; } .route.amber { color: var(--amber); }
+.how { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 10px; line-height: 1.45; }

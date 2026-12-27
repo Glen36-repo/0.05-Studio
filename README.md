@@ -2,7 +2,7 @@
 
 The rehearsal mixer. The Studio 192's inputs come in over USB, go through FabFilter, Waves or any other VST3 plugins, and go back out as the main mix and a mix for each monitor.
 
-One of three: **Auto Mix Live** (0.05-auto-mix) looks after the StudioLive 24R at gigs, **Studio Mix Live** (0.05-studio) is this, and the **Plugin Host** for gigs comes later.
+One of three: **Auto Mix Live** (0.05-auto-mix) looks after the StudioLive 24R at gigs, **Studio Mix Live** (0.05-studio) is this, and the **Plugin Host** for gigs is in here too, with its own icon.
 
 ## Using it the first time
 1. In Universal Control, turn the Studio 192's own mixer down. Otherwise everyone hears everything twice.
@@ -37,10 +37,13 @@ Tick it in the installer, then restart Claude Desktop. Ask things like "turn Jam
 ## Not in this version
 The room mic and FOH level step that Auto Mix Live has, as the Studio 192 has no input left for a mic. A foot pedal. The Studio 192's own mixer and preamps aren't on the screen: set them in Universal Control, or ask Claude.
 
+## The Plugin Host
+Plugins on the desk's vocals at a gig, like Waves SuperRack Performer. It's this program run with `--host`. Each vocal comes off the StudioLive 24R by USB, goes through its plugins, and goes back on a spare channel, and the desk mixes it. Setup lists what to set on the desk. It has its own settings, in `%LOCALAPPDATA%\0.05 PLUGIN HOST`, and the sound starts off there too. If the PC dies, put the vocals' own channels back in Main on the desk.
+
 ## Building
 CMake 3.22+ and Visual Studio 2022 with C++. `.github/workflows/build.yml` has every step, including the WebView2 package. On Linux it builds and runs with a pretend sound card: `cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && ninja -C build && python -m pytest tests`.
 
-`--pretend` runs it with a made-up band. `--web web` serves the screen from the folder while it's being worked on.
+`--pretend` runs it with a made-up band, and `--host --pretend` is the Plugin Host with a made-up desk. `--web web` serves the screen from the folder while it's being worked on.
 
 ## Licence
 Copyright (C) 2026 0.05 (The Point 0 Five). Free software under the GNU Affero General Public License, version 3 only: see [LICENSE](LICENSE). It comes with no warranty. It uses JUCE (AGPLv3), Steinberg's ASIO and VST3 SDKs (GPLv3), cpp-httplib and qrcode-generator (MIT) and more, all in [THIRD-PARTY.txt](THIRD-PARTY.txt). It isn't made or approved by PreSonus, Waves, FabFilter or Steinberg. ASIO and VST are trademarks of Steinberg Media Technologies GmbH.

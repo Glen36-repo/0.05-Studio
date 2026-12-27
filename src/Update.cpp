@@ -171,7 +171,10 @@ String Update::State::handOver (const File& setup)
     x.cbSize = sizeof (x);
     x.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
     x.lpFile = path.toWideCharPointer();
-    x.lpParameters = L"/SILENT /SUPPRESSMSGBOXES /NORESTART /FORCECLOSEAPPLICATIONS /NORESTARTAPPLICATIONS /UPDATE=1";
+    bool host = false;
+    { const juce::ScopedLock l (lock); host = hooks.host; }
+    x.lpParameters = host ? L"/SILENT /SUPPRESSMSGBOXES /NORESTART /FORCECLOSEAPPLICATIONS /NORESTARTAPPLICATIONS /UPDATE=1 /HOST=1"
+                          : L"/SILENT /SUPPRESSMSGBOXES /NORESTART /FORCECLOSEAPPLICATIONS /NORESTARTAPPLICATIONS /UPDATE=1";
     x.nShow = SW_SHOWNORMAL;
     const bool began = ShellExecuteExW (&x) != FALSE && x.hProcess != nullptr;
     const auto why = GetLastError();

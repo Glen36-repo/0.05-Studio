@@ -14,8 +14,12 @@ Owner: Glen (bass, sound, lights). Plain, short Australian English on screen. Th
 - It updates only when Glen presses Update, never with the sound on or recording, and Claude can't do it (`src/Update.cpp`). The repo is public (Glen, 27/12/2026), so there's no key: never put one, or anything else private, in the code, tests, logs or commits. Auto Mix Live and DMX Suite share the design and the mutex idea, so change them together.
 - Only Claude Desktop changes the Studio 192's own mixer, through `src/Desk192.cpp` (Glen, 27/12/2026: everything, 48V and preamps included). Nothing in the program does it by itself. Louder fades up, every change is read back, and `undo_192` puts it back. What isn't understood is left alone (docs/STUDIO192.md). A pretend mixer never reaches the real one.
 
+- The Plugin Host (`--host`, `Mixer::host`, `Engine::racks`) keeps all of the above: sound off when it opens, a limit on every way back (-1 to start with), dead plugins off and the dry vocal carrying on. Two racks never share a way back to the desk. Nothing in it mixes, and Claude, phones, the speakers and the Studio 192's mixer stay out of it until Glen asks.
+
 ## Layout
 `src/Engine` the sound (no files, no screen), `src/Mixer` everything around it (card, plugins, scenes, undo, saving), `src/Auto` soundcheck, monitors, knobs, phones and recording inside the mixer, `src/Soundcheck` + `src/Levels.h` the sums (no JUCE, no clock: test with made-up bands), `src/Tape` recording, `src/Mcp` Claude Desktop's side (a second copy run with `--mcp`, JSON over stdio), `src/Claude` what it may do, `src/Desk192` the Studio 192's own mixer and `src/Speakers` the webhook to Home Assistant (both on the server's threads, never the message thread), `src/Startup.h` opening with Windows, `src/Again` opening again after a crash, `src/Reduction` how far a compressor turns down, `src/Plugins` finding VST3s in a separate copy of the program, `src/Server` the screen's way in, `src/Main` windows and options, `src/Pretend.h` made-up card and band, `web/` screen (no build step), `testplugins/` plugins that misbehave, and a pretend WaveShell.
+
+The Plugin Host is the same program, for gigs: its racks are `Strip::input`s with an `out`, and there are no FX, mixes or Main (`graph().fx` and `.mixes` are empty, so never index them by `numFx`). Its screens are the ones named in `HOST` in `web/app.js`. Ports from 8805, settings in `0.05 PLUGIN HOST`.
 
 ## Traps
 - `Engine::process` runs on the audio thread: no locks, waiting or allocating. Shape changes go through `Mixer::change`, which hands over a new `Graph`.
@@ -47,4 +51,4 @@ AGPLv3 only, because JUCE is used under the AGPLv3 and ASIO and VST3 under the G
 Set VERSION and CHANGELOG on a branch, and once that's green merge it into main with Glen's OK. The workflow tests it all again and, if that version isn't out yet, publishes the release that the Update button finds (Glen, 27/12/2026: "GitHub publishes them itself").
 
 ## Checks
-`ninja -C build && ./build/EngineTests_artefacts/Release/EngineTests && ./build/SoundcheckTests && python -m pytest -q tests`. `python tools/hammer.py` makes random changes for a couple of minutes. Windows-only tests need the pretend ASIO driver (see the workflow).
+`ninja -C build && ./build/EngineTests_artefacts/Release/EngineTests && ./build/SoundcheckTests && python -m pytest -q tests`. `python tools/hammer.py` makes random changes for a couple of minutes. `tests/test_host.py` is the Plugin Host. Windows-only tests need the pretend ASIO driver (see the workflow).

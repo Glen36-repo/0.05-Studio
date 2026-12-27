@@ -32,6 +32,24 @@ def test_finds_the_studio_192_by_itself_and_plays_through_it(real):
     assert real.wait(lambda: abs(real.meters()["ins"][2] + 20.5) < 1, 3)
 
 
+def test_the_plugin_host_plays_through_a_real_driver(tmp_path):
+    a = App(tmp_path / "data", extra=("--real", "--host"))
+    try:
+        c = a.state()["card"]
+        assert c["problem"] == "Pick your sound card"       # it wants the desk, and doesn't grab a Studio 192
+        d = next(x for x in c["cards"] if "Studio 192" in x["name"])
+        a.ok("card", **d)
+        # the tone comes in on 10, goes through Stew's rack and back out on 3
+        a.ok("edit", id="ch3", out=-1)
+        a.ok("edit", id="ch1", out=2, **{"in": 9})
+        a.ok("sound", on=True)
+        time.sleep(1.2)
+        a.ok("tone", out=9)
+        assert a.wait(lambda: abs(a.meters()["ins"][2] + 30.5) < 1, 3)
+    finally:
+        a.kill()
+
+
 def test_opens_again_on_the_same_card_and_changes_buffer(real):
     real.ok("card", buffer=128)
     time.sleep(2.5)

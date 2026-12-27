@@ -173,6 +173,7 @@ public:
     int block() const { return blockSize; }
     juce::AudioPlayHead* playHead() { return this; }
 
+    bool racks = false;                                  // the Plugin Host: each input goes back out by itself, and nothing is mixed. Set once, before any sound
     Param sound { 0.0f };                                // 0 off, 1 on. Always starts off.
     Param group[numGroups];                              // vocals, guitars, FX
     std::atomic<int> soloOut { -1 }, tone { -1 };

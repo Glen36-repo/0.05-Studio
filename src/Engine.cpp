@@ -407,7 +407,11 @@ void Engine::chunk (const float* const* in, int numIn, float* const* out, int nu
         }
         runChain (node, n);
         for (int c = 0; c < (s.stereo ? 2 : 1); ++c) { const float* d = s.buf.getReadPointer (c); for (int i = 0; i < n; ++i) s.energy += (double) d[i] * d[i]; }
-        feed (s);
+        if (! racks) { feed (s); continue; }
+        const auto mute = s.mute.step (secs), duck = s.duck.step (secs), fader = s.fader.step (secs);
+        for (int c = 0; c < (s.stereo ? 2 : 1); ++c)
+            ramp (s.buf.getWritePointer (c), n, dbGain (fader.from) * (1 - mute.from) * duck.from * soundRamp.from, dbGain (fader.to) * (1 - mute.to) * duck.to * soundRamp.to);
+        toOutput (s, out, numOut, off, n, ! s.stereo);
     }
     if (frameSamples += n; frameSamples >= (int) (sampleRate / 20))
     {
@@ -440,7 +444,7 @@ void Engine::chunk (const float* const* in, int numIn, float* const* out, int nu
         feed (s);
     }
 
-    for (size_t m = 0; m <= g.mixes.size(); ++m)
+    for (size_t m = 0; ! racks && m <= g.mixes.size(); ++m)
     {
         const bool isMain = m == g.mixes.size();
         auto& node = isMain ? g.main : g.mixes[m];
@@ -467,7 +471,7 @@ void Engine::chunk (const float* const* in, int numIn, float* const* out, int nu
     }
 
     // Solo is heard before the faders, so it gets Main's limit too.
-    if (const int o = soloOut; o >= 0)
+    if (const int o = soloOut; o >= 0 && ! racks)
     {
         holdUnder (soloBus, 2, n, dbGain (g.main.strip->ceiling.get()), sampleRate, soloLimit);
         for (int c = 0; c < 2; ++c)

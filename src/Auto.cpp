@@ -603,6 +603,7 @@ var Mixer::actAuto (const var& w)
     if (what == "taping")                                // what RECORD records, and where to
     {
         if (tape.recording()) return fail ("Stop recording first");
+        if (host && (w.hasProperty ("inputs") || w.hasProperty ("main"))) return fail ("The Plugin Host records what comes in, and that's all");
         const bool in = w.hasProperty ("inputs") ? (bool) w["inputs"] : tapeInputs, main = w.hasProperty ("main") ? (bool) w["main"] : tapeMain;
         if (! in && ! main) return fail ("It has to record something: the inputs, the main output or both");
         if (w.hasProperty ("folder"))

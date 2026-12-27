@@ -124,6 +124,16 @@ int main()
       auto s = lane (r.slot ([=] (float x) { std::swap (x, (*line)[*at]); *at = (*at + 1) % 24; return x; }, false), 2); s->latency = 24;
       split (r, { s }, false); r.play (200); CHECK (close (r.peak (0), 0.2f)); CHECK (chainDelay (r.e.graph().inputs[0]) == 24); }
 
+    // the Plugin Host: each input through its plugins and straight back out, and nothing mixed
+    { Rig r; r.e.racks = true; r.ch->out = 5; r.wide->out = 6; r.ch->ceiling.start (-1); r.ch->fader.set (0); r.ch->send[0].set (0); r.ch->solo.set (1); r.e.soloOut = 3; r.play (200);
+      CHECK (close (r.peak (5), 0.1f)); for (int c : { 0, 1, 2, 3, 4, 6, 7 }) CHECK (r.peak (c) == 0);          // unity, on its own channel only
+      auto s = r.slot ([] (float x) { return x * 2; }, false); r.use ({ s }); r.play (200); CHECK (close (r.peak (5), 0.2f));
+      s->fault = Slot::crashed; r.play (200); CHECK (close (r.peak (5), 0.1f));                                  // a dead plugin leaves the dry vocal
+      s->fault = Slot::fine; r.ch->dry.set (1); r.play (200); CHECK (close (r.peak (5), 0.1f));
+      r.ch->mute.set (1); r.play (200); CHECK (r.peak (5) == 0); r.ch->mute.set (0); r.e.sound.set (0, 0.05f); r.play (200); CHECK (r.peak (5) == 0);
+      r.e.sound.set (1); r.level = 1; r.ch->trim.set (20); r.play (400); CHECK (r.peak (5) <= dbGain (-1) + 1e-4f); CHECK (r.peak (5) > 0.8f);
+      r.ch->out = -1; r.play (50); for (int c = 0; c < 8; ++c) CHECK (r.peak (c) == 0); r.ch->out = 99; r.play (50); CHECK (r.finite); }
+
     // levels for the soundcheck
     { Rig r; r.play (400); LevelFrame f; int count = 0; double secs = 0; while (r.e.nextFrame (f)) { ++count; secs += f.secs; } CHECK (count > 15 && count < 25); CHECK (std::abs (secs - 400 * 128 / 48000.0) < 0.06);
       CHECK (f.count == 2 && f.num[0] == r.ch->num); CHECK (close (f.db[0], -23.01f, 0.1f)); CHECK (close (f.peak[0], -20, 0.1f)); }

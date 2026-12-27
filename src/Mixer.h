@@ -13,9 +13,10 @@
 class Mixer : private juce::AudioIODeviceCallback, private juce::Timer, private juce::ChangeListener
 {
 public:
-    Mixer (const juce::File& folder, bool pretend, const juce::String& extraPlugins = {});
+    Mixer (const juce::File& folder, bool pretend, const juce::String& extraPlugins = {}, bool host = false);
     ~Mixer() override;
 
+    const bool host;                                     // the Plugin Host: a rack for each vocal, back to the desk by itself, and no mix
     juce::var state();
     juce::var meters();
     juce::var pluginList() const { return plugins.toVar(); }
@@ -56,6 +57,7 @@ private:
     void audioDeviceError (const juce::String& e) override { const juce::ScopedLock l (lock); cardProblem = e; ++rev; }
     void changeListenerCallback (juce::ChangeBroadcaster*) override { ++rev; }
     juce::String openCard (const juce::var& want);
+    juce::String sharesOut (const Strip&, int out, bool stereo);          // host: who already goes back on those channels
     void lookAtCard();
     void mindCard (juce::uint32 now);                    // looks for a card that was off or has gone
 

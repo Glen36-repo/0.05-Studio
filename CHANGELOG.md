@@ -1,5 +1,15 @@
 # Changes
 
+## 0.11.0
+**The Plugin Host, for gigs** (Glen, 27/12/2026: "I want our version of SuperRack").
+- The same program with its own icon, window, settings and screen. Each vocal comes off the StudioLive 24R by USB, goes through its plugins, and goes back on its own spare channel. The desk still does all the mixing.
+- It starts with Stew, Chris and Jamie from 1, 2 and 3, back on 26, 27 and 28. Change them in Setup, which also lists what to set on the desk. Two racks can't go back on the same channel.
+- DRY on a rack, or ALL DRY at the bottom, sends the vocal back without its plugins. A plugin that crashes or makes bad sound is switched off, and the dry vocal carries on.
+- Plugins, chains, splits, big knobs, A and B, scenes, recording the vocals and playing them back all work as they do in the mixer.
+- Not in it: Claude, phones, soundcheck, and Auto Mix Live putting the dry vocals back in Main if the PC dies.
+- Updating from either one updates both, so close the other first.
+- Not tried on the real desk.
+
 ## 0.8.2
 - **Gain reduction on the Mix screen** (Glen, 27/12/2026): a yellow bar comes down beside a channel's meter, with the dB above it. It shows whichever of that channel's compressors is turning down the most, up to 20 dB. It's on Main too. Only plugins that report it get a bar, like Pro-C 2, CLA-76, C4 and Renaissance Compressor.
 - The installer froze while Claude Desktop was open, saying the mixer was still on. Claude Desktop keeps hidden copies of it running, and Windows couldn't close them. The installer now ends those itself, and so does uninstalling. Restart Claude Desktop afterwards so it can reach the mixer again.

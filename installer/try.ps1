@@ -70,6 +70,26 @@ if (-not $bg.WaitForExit(15000)) { throw "it didn't close" }
 if (-not (Test-Path (Join-Path $data "session.json"))) { throw "it didn't save on closing" }
 Write-Host "Window opened with the screen in it, closed and saved"
 
+# the same program as the Plugin Host, by its own icon's settings
+$link = Join-Path ([Environment]::GetFolderPath("CommonPrograms")) "0.05 Studio Mix Live\0.05 Plugin Host.lnk"
+if (-not (Test-Path $link)) { throw "the Plugin Host has no icon" }
+if ((New-Object -ComObject WScript.Shell).CreateShortcut($link).Arguments -ne "--host") { throw "the Plugin Host's icon opens the wrong one" }
+$data = Join-Path $env:TEMP "host-try"
+$bg = Start-Process $exe -PassThru -ArgumentList "--host", "--pretend", "--port", "8815", "--data", "`"$data`""
+$s = $null
+foreach ($i in 1..60) {
+  Start-Sleep 1
+  try { $s = Invoke-RestMethod http://127.0.0.1:8815/api/state } catch { continue }
+  if ($s.inWindow -ge 1) { break }
+}
+if (-not $s -or -not $s.host -or $s.inWindow -lt 1) { throw "the Plugin Host didn't open" }
+$bg.Refresh()
+if ($bg.MainWindowTitle -ne "0.05 Plugin Host") { throw "its window is called $($bg.MainWindowTitle)" }
+Start-Sleep 3
+if (-not $bg.CloseMainWindow()) { throw "no Plugin Host window to close" }
+if (-not $bg.WaitForExit(15000)) { throw "the Plugin Host didn't close" }
+Write-Host "The Plugin Host opened and closed"
+
 $hidden = Hidden
 $p = Start-Process (Join-Path $app "unins000.exe") -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
 Start-Sleep 3

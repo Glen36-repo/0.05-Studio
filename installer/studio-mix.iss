@@ -21,10 +21,11 @@ WizardStyle=modern
 UninstallDisplayIcon={app}\0.05 Studio Mix Live.exe
 SetupIconFile=icon.ico
 CloseApplications=yes
-; the mix, scenes and plugin list live in %LOCALAPPDATA%\0.05 STUDIO MIX. Upgrading or uninstalling leaves them alone.
+; the mix, scenes and plugin list live in %LOCALAPPDATA%\0.05 STUDIO MIX (and 0.05 PLUGIN HOST). Upgrading or uninstalling leaves them alone.
 
 [Tasks]
 Name: "desktopicon"; Description: "Desktop shortcut"
+Name: "hosticon"; Description: "Desktop shortcut for the Plugin Host (plugins on the desk's vocals, for gigs)"
 Name: "claude"; Description: "Let Claude on this PC see and change the mix (Setup has a look only switch)"
 Name: "firewall"; Description: "Let the band's phones through Windows Firewall (this program only, local network only)"
 
@@ -38,8 +39,11 @@ Source: "{#WebView}"; DestDir: "{tmp}"; DestName: "webview2.exe"; Flags: deletea
 [Icons]
 Name: "{group}\0.05 Studio Mix Live"; Filename: "{app}\0.05 Studio Mix Live.exe"
 Name: "{group}\0.05 Studio Mix Live (pretend band)"; Filename: "{app}\0.05 Studio Mix Live.exe"; Parameters: "--pretend"
+Name: "{group}\0.05 Plugin Host"; Filename: "{app}\0.05 Studio Mix Live.exe"; Parameters: "--host"
+Name: "{group}\0.05 Plugin Host (pretend desk)"; Filename: "{app}\0.05 Studio Mix Live.exe"; Parameters: "--host --pretend"
 Name: "{group}\Uninstall 0.05 Studio Mix Live"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\0.05 Studio Mix Live"; Filename: "{app}\0.05 Studio Mix Live.exe"; Tasks: desktopicon
+Name: "{autodesktop}\0.05 Plugin Host"; Filename: "{app}\0.05 Studio Mix Live.exe"; Parameters: "--host"; Tasks: hosticon
 
 [Run]
 Filename: "{tmp}\webview2.exe"; Parameters: "/silent /install"; StatusMsg: "Getting WebView2 from Microsoft (needs the internet)..."; Check: NeedsWebView
@@ -49,11 +53,13 @@ Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""0
 Filename: "{app}\0.05 Studio Mix Live.exe"; Parameters: "--claude-setup"; Flags: runhidden runasoriginaluser; StatusMsg: "Adding it to Claude..."; Tasks: claude
 Filename: "{app}\0.05 Studio Mix Live.exe"; Description: "Open 0.05 Studio Mix Live now"; Flags: postinstall nowait skipifsilent
 ; after an update from inside the program
-Filename: "{app}\0.05 Studio Mix Live.exe"; Flags: nowait runasoriginaluser; Check: Updating
+Filename: "{app}\0.05 Studio Mix Live.exe"; Flags: nowait runasoriginaluser; Check: UpdatingMixer
+Filename: "{app}\0.05 Studio Mix Live.exe"; Parameters: "--host"; Flags: nowait runasoriginaluser; Check: UpdatingHost
 
 [UninstallRun]
 Filename: "{app}\0.05 Studio Mix Live.exe"; Parameters: "--claude-remove"; Flags: runhidden; RunOnceId: "claude"
 Filename: "{app}\0.05 Studio Mix Live.exe"; Parameters: "--start-with-windows off"; Flags: runhidden; RunOnceId: "startup"
+Filename: "{app}\0.05 Studio Mix Live.exe"; Parameters: "--host --start-with-windows off"; Flags: runhidden; RunOnceId: "hoststartup"
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""0.05 Studio Mix Live"""; Flags: runhidden; RunOnceId: "firewall"
 
 [Code]
@@ -61,6 +67,17 @@ Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=
 function Updating(): Boolean;
 begin
   Result := ExpandConstant('{param:update|0}') = '1';
+end;
+
+{ which of the two asked for it, so the same one opens again }
+function UpdatingHost(): Boolean;
+begin
+  Result := Updating() and (ExpandConstant('{param:host|0}') = '1');
+end;
+
+function UpdatingMixer(): Boolean;
+begin
+  Result := Updating() and not UpdatingHost();
 end;
 
 function InitializeSetup(): Boolean;

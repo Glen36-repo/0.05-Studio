@@ -1,11 +1,11 @@
-// A pretend Studio 192 with a made-up band playing into it, for trying things without the real one.
+// A pretend Studio 192, or a StudioLive 24R for the Plugin Host, with a made-up band playing into it, for trying things without the real one.
 #pragma once
 #include <juce_audio_devices/juce_audio_devices.h>
 
 class PretendCard : public juce::AudioIODevice, private juce::Thread
 {
 public:
-    explicit PretendCard (const juce::File& f) : AudioIODevice ("Pretend Studio 192", "Pretend"), Thread ("pretend card"), off (f) {}
+    PretendCard (const juce::String& name, const juce::File& f) : AudioIODevice (name, "Pretend"), Thread ("pretend card"), off (f) {}
     ~PretendCard() override { close(); }
     static constexpr int ins = 26, outs = 32;
     juce::StringArray names (const char* what, int n) const { juce::StringArray a; for (int i = 1; i <= n; ++i) a.add (juce::String (what) + " " + juce::String (i)); return a; }
@@ -14,7 +14,7 @@ public:
     juce::Array<double> getAvailableSampleRates() override { return { 44100.0, 48000.0, 96000.0 }; }
     juce::Array<int> getAvailableBufferSizes() override { return { 16, 32, 64, 128, 256, 512 }; }
     int getDefaultBufferSize() override { return 128; }
-    juce::String open (const juce::BigInteger&, const juce::BigInteger&, double r, int b) override { if (off.exists()) return "Pretend Studio 192 is switched off"; rate = r > 0 ? r : 48000; size = b > 0 ? b : 128; opened = true; return {}; }
+    juce::String open (const juce::BigInteger&, const juce::BigInteger&, double r, int b) override { if (off.exists()) return getName() + " is switched off"; rate = r > 0 ? r : 48000; size = b > 0 ? b : 128; opened = true; return {}; }
     void close() override { stop(); opened = false; }
     bool isOpen() override { return opened; }
     void start (juce::AudioIODeviceCallback* c) override { if (c == nullptr) return; stop(); cb = c; cb->audioDeviceAboutToStart (this); startThread (Priority::highest); }
@@ -66,12 +66,13 @@ private:
 class PretendType : public juce::AudioIODeviceType
 {
 public:
-    explicit PretendType (const juce::File& f) : AudioIODeviceType ("Pretend"), off (f) {}
+    PretendType (const juce::String& n, const juce::File& f) : AudioIODeviceType ("Pretend"), name (n), off (f) {}
     void scanForDevices() override {}
-    juce::StringArray getDeviceNames (bool) const override { return { "Pretend Studio 192" }; }
+    juce::StringArray getDeviceNames (bool) const override { return { name }; }
     int getDefaultDeviceIndex (bool) const override { return 0; }
     int getIndexOfDevice (juce::AudioIODevice* d, bool) const override { return d != nullptr ? 0 : -1; }
     bool hasSeparateInputsAndOutputs() const override { return false; }
-    juce::AudioIODevice* createDevice (const juce::String& o, const juce::String& i) override { return o.isEmpty() && i.isEmpty() ? nullptr : new PretendCard (off); }
+    juce::AudioIODevice* createDevice (const juce::String& o, const juce::String& i) override { return o.isEmpty() && i.isEmpty() ? nullptr : new PretendCard (name, off); }
+    const juce::String name;
     const juce::File off;
 };

@@ -13,7 +13,8 @@ class Update
 public:
     // inTheWay: why it can't close now, or nothing. closing: true once the installer is asked for (nothing may start), false
     // if it came to nothing. close: ends the program. changed: something the screen shows is different.
-    struct Hooks { std::function<juce::String()> inTheWay; std::function<void (bool)> closing; std::function<void()> close, changed; };
+    // host: the installer opens the Plugin Host afterwards, not the mixer.
+    struct Hooks { std::function<juce::String()> inTheWay; std::function<void (bool)> closing; std::function<void()> close, changed; bool host = false; };
 
     Update (const juce::File& folder, bool real, Hooks);     // a pretend mixer doesn't look, unless a test says where
     ~Update();

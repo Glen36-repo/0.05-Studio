@@ -15,18 +15,21 @@ constexpr auto settingsPlace = File::windowsLocalAppData;
 constexpr auto settingsPlace = File::userApplicationDataDirectory;
 #endif
 
+static bool isHost() { return juce::JUCEApplicationBase::getCommandLineParameterArray().contains ("--host"); }       // the Plugin Host: the same program, for gigs
+static String programName() { return startup::called (isHost()); }
+
 // The mixer's window. On Windows the screen is shown inside it; elsewhere it's opened in a browser.
 class MainWindow : public juce::DocumentWindow, private juce::Timer
 {
 public:
     MainWindow (Mixer& m, const Server& s, const File& folder)
-        : DocumentWindow ("0.05 Studio Mix Live", juce::Colour (0xff08080b), allButtons), mixer (m), server (s), url ("http://127.0.0.1:" + String (s.port()) + "/")
+        : DocumentWindow (programName(), juce::Colour (0xff08080b), allButtons), mixer (m), server (s), url ("http://127.0.0.1:" + String (s.port()) + "/")
     {
         setUsingNativeTitleBar (true);
         setResizable (true, false);
         if (s.port() == 0)
         {
-            cantShow ("The mixer's screen couldn't open, as something else on this PC is using its way in (ports 8775 to 8794). Close other copies of this program, or restart the PC, then open it again.", false);
+            cantShow ("The mixer's screen couldn't open, as something else on this PC is using its way in (ports " + (m.host ? String ("8805 to 8824") : String ("8775 to 8794")) + "). Close other copies of this program, or restart the PC, then open it again.", false);
             setVisible (true);
             return;
         }
@@ -54,7 +57,7 @@ public:
     {
         if (! mixer.soundIsOn()) { juce::JUCEApplication::getInstance()->systemRequestedQuit(); return; }
         juce::AlertWindow::showAsync (juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::WarningIcon).withTitle ("Sound is on")
-            .withMessage ("Closing the mixer stops everything the band can hear.").withButton ("Close it").withButton ("Keep going").withAssociatedComponent (this),
+            .withMessage (mixer.host ? "Closing this stops everything it sends back to the desk. Bring the dry vocals up on the desk first." : "Closing the mixer stops everything the band can hear.").withButton ("Close it").withButton ("Keep going").withAssociatedComponent (this),
             [] (int r) { if (r == 1) juce::JUCEApplication::getInstance()->systemRequestedQuit(); });
     }
 private:
@@ -93,7 +96,7 @@ private:
 class App : public juce::JUCEApplication
 {
 public:
-    const String getApplicationName() override { return "0.05 Studio Mix Live"; }
+    const String getApplicationName() override { return programName(); }
     const String getApplicationVersion() override { return APP_VERSION; }
     // the plugin check runs as a second copy, and so does the pretend one
     bool moreThanOneInstanceAllowed() override { const auto a = getCommandLineParameters(); return a.contains ("--scan-one") || a.contains ("--try-one") || a.contains ("--data") || a.contains ("--mcp") || a.contains ("--watch") || a.contains ("--claude-") || a.contains ("--start-with-windows"); }
@@ -115,12 +118,12 @@ public:
         }
         const auto a = getCommandLineParameterArray();
         const auto after = [&] (const char* k) { const int i = a.indexOf (k); return i >= 0 ? a[i + 1] : String(); };
-        const bool pretend = a.contains ("--pretend");
+        const bool pretend = a.contains ("--pretend"), host = isHost();
         const auto folder = after ("--data").isNotEmpty() ? File::getCurrentWorkingDirectory().getChildFile (after ("--data"))
-                          : File::getSpecialLocation (settingsPlace).getChildFile (pretend ? "0.05 STUDIO MIX (pretend)" : "0.05 STUDIO MIX");
+                          : File::getSpecialLocation (settingsPlace).getChildFile (String (host ? "0.05 PLUGIN HOST" : "0.05 STUDIO MIX") + (pretend ? " (pretend)" : ""));
         if (a.contains ("--claude-setup") || a.contains ("--claude-remove")) { setApplicationReturnValue (mcp::setUp (a.contains ("--claude-remove"))); quit(); return; }
         if (a.contains ("--mcp")) { setApplicationReturnValue (mcp::run (folder, after ("--port").getIntValue())); quit(); return; }
-        if (a.contains ("--start-with-windows")) { setApplicationReturnValue (startup::set (after ("--start-with-windows") == "on") ? 0 : 1); quit(); return; }
+        if (a.contains ("--start-with-windows")) { setApplicationReturnValue (startup::set (after ("--start-with-windows") == "on", host) ? 0 : 1); quit(); return; }
         if (a.contains ("--watch"))
         {
             const int pid = after ("--watch").getIntValue();
@@ -130,11 +133,11 @@ public:
         }
         folder.createDirectory();
         juce::Process::setPriority (juce::Process::HighPriority);
-        mixer = std::make_unique<Mixer> (folder, pretend, after ("--plugins"));
+        mixer = std::make_unique<Mixer> (folder, pretend, after ("--plugins"), host);
         if (a.contains ("--reopen") || (! pretend && after ("--data").isEmpty())) again = std::make_unique<Again> (*mixer, folder);
         const auto web = after ("--web");
         const auto port = after ("--port");
-        server = std::make_unique<Server> (*mixer, folder, port.isEmpty() ? 8775 : port.getIntValue(), web.isEmpty() ? File() : File::getCurrentWorkingDirectory().getChildFile (web), after ("--desk192").getIntValue());
+        server = std::make_unique<Server> (*mixer, folder, port.isEmpty() ? (host ? 8805 : 8775) : port.getIntValue(), web.isEmpty() ? File() : File::getCurrentWorkingDirectory().getChildFile (web), after ("--desk192").getIntValue());
         folder.getChildFile ("port.txt").replaceWithText (String (server->port()));
         if (again && a.contains ("--after-crash")) again->comeBack();
         if (! a.contains ("--no-window")) window = std::make_unique<MainWindow> (*mixer, *server, folder);

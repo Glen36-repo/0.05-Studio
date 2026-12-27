@@ -1,6 +1,7 @@
 """The installed mixer updates itself to a newer build from a pretend GitHub.
 
-For the build machine only: `python installer/try_update.py <setup.exe> <newer setup.exe>`. Installs, updates, uninstalls.
+For the build machine only: `python installer/try_update.py <setup.exe> <newer setup.exe> [--host]`. Installs, updates, uninstalls.
+With --host it's the Plugin Host that asks for the update, and has to be the one that opens again.
 """
 import hashlib
 import json
@@ -15,10 +16,11 @@ import winreg
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-URL = "http://127.0.0.1:8775"
+HOST = "--host" in sys.argv
+URL = "http://127.0.0.1:8805" if HOST else "http://127.0.0.1:8775"
 APP = Path(os.environ["ProgramFiles"]) / "0.05 Studio Mix Live" / "0.05 Studio Mix Live.exe"
 WHERE = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{6E0B5C14-92D7-4B0E-A8A3-005A192C0505}_is1"
-DATA = Path(os.environ["LOCALAPPDATA"]) / "0.05 STUDIO MIX"
+DATA = Path(os.environ["LOCALAPPDATA"]) / ("0.05 PLUGIN HOST" if HOST else "0.05 STUDIO MIX")
 
 
 def call(path, body=None):
@@ -76,7 +78,7 @@ def main():
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     subprocess.run([str(setup), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], check=True)
     first = installed()
-    subprocess.Popen([str(APP)], env={**os.environ, "STUDIO_UPDATE_URL": f"http://127.0.0.1:{srv.server_port}/releases"})
+    subprocess.Popen([str(APP), *(["--host"] if HOST else [])], env={**os.environ, "STUDIO_UPDATE_URL": f"http://127.0.0.1:{srv.server_port}/releases"})
     wait("the mixer to open", lambda: call("/api/state")["update"]["on"])
     time.sleep(3)
     old = json.loads((DATA / "running.json").read_text())
@@ -106,6 +108,7 @@ def main():
     wait("the mixer to open again", lambda: call("/api/state")["update"]["on"])
     time.sleep(4)
     s = call("/api/state")
+    assert s["host"] == HOST, "the wrong one opened again"
     assert not s["sound"] and "crashed" not in (s["note"] or ""), "it took the update for a crash"
     names = subprocess.run(["tasklist", "/FI", "IMAGENAME eq 0.05 Studio Mix Live.exe", "/FO", "CSV", "/NH"], capture_output=True, text=True).stdout
     assert names.count("0.05 Studio Mix Live.exe") == 2, "there should be the mixer and its watcher: " + names
