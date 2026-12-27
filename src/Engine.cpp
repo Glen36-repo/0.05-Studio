@@ -147,7 +147,8 @@ void Engine::prepare (double rate, int block)
         n->strip->prepare (blockSize);
         for (auto& s : n->chain) s->prepare (rate, blockSize);
     }
-    load = 0;
+    load = worst = 0;
+    worstNow = worstBefore = 0; worstFor = 0;
 }
 
 void Engine::setGraph (Graph g)
@@ -194,9 +195,17 @@ void Engine::process (const float* const* in, int numIn, float* const* out, int 
     for (int off = 0; off < n; off += blockSize) chunk (in, numIn, out, numOut, off, juce::jmin (blockSize, n - off));
 
     const float took = (float) (juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - start) * sampleRate / n);
-    load = juce::jmax (took, load + (took - load) * 0.02f);
-    if (took > 1.0f) ++late;
+    timed (took, n);
     ++blocks;
+}
+
+void Engine::timed (float share, int n)
+{
+    if (share > 1.0f) ++late;
+    load = load + (share - load) * juce::jmin (1.0f, (float) (n / (sampleRate * 2)));
+    if ((worstFor += n) > sampleRate * 5) { worstFor = 0; worstBefore = worstNow; worstNow = 0; }
+    worstNow = juce::jmax (worstNow, share);
+    worst = juce::jmax (worstNow, worstBefore);
 }
 
 void Engine::runSlot (Slot& s, AudioBuffer<float>& buf, int width, int n, float dry)
