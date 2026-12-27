@@ -92,6 +92,7 @@ void Mixer::takeFrames()
     const juce::ScopedLock l (lock);
     while (engine.nextFrame (f))
     {
+        if (tuning) continue;                            // the test sound isn't anyone playing
         auto find = [&] (int num) { for (int i = 0; i < f.count; ++i) if (f.num[i] == num) return i; return -1; };
         const auto& inputs = engine.graph().inputs;
         // as it came, before any averaging: a howl held by a limit is steadier than any player

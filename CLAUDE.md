@@ -14,8 +14,10 @@ Owner: Glen (bass, sound, lights). Plain, short Australian English on screen. Th
 - It updates only when Glen presses Update, never with the sound on or recording, and Claude can't do it (`src/Update.cpp`). The repo is public (Glen, 27/12/2026), so there's no key: never put one, or anything else private, in the code, tests, logs or commits. Auto Mix Live and DMX Suite share the design and the mutex idea, so change them together.
 - Only Claude Desktop changes the Studio 192's own mixer, through `src/Desk192.cpp` (Glen, 27/12/2026: everything, 48V and preamps included). Nothing in the program does it by itself. Louder fades up, every change is read back, and `undo_192` puts it back. What isn't understood is left alone (docs/STUDIO192.md). A pretend mixer never reaches the real one.
 
+- Tuning (`src/Tuning.cpp`) plays its test sound only with the sound off, through one output, from -42 dB and never over -18 or that speaker's limit. `Engine::runProbe` fades it out by itself if the sound comes on. While it runs nothing else starts (`Mixer::act`). A suggestion does nothing until Use it. Suggested lifts are 3 dB at most, by hand 6.
+
 ## Layout
-`src/Engine` the sound (no files, no screen), `src/Mixer` everything around it (card, plugins, scenes, undo, saving), `src/Auto` soundcheck, monitors, knobs, phones and recording inside the mixer, `src/Soundcheck` + `src/Levels.h` the sums (no JUCE, no clock: test with made-up bands), `src/Tape` recording, `src/Mcp` Claude Desktop's side (a second copy run with `--mcp`, JSON over stdio), `src/Claude` what it may do, `src/Desk192` the Studio 192's own mixer and `src/Speakers` the webhook to Home Assistant (both on the server's threads, never the message thread), `src/Startup.h` opening with Windows, `src/Again` opening again after a crash, `src/Reduction` how far a compressor turns down, `src/Plugins` finding VST3s in a separate copy of the program, `src/Server` the screen's way in, `src/Main` windows and options, `src/Pretend.h` made-up card and band, `web/` screen (no build step), `testplugins/` plugins that misbehave, and a pretend WaveShell.
+`src/Engine` the sound (no files, no screen), `src/Mixer` everything around it (card, plugins, scenes, undo, saving), `src/Auto` soundcheck, monitors, knobs, phones and recording inside the mixer, `src/Soundcheck` + `src/Levels.h` the sums (no JUCE, no clock: test with made-up bands), `src/Tune` the speaker tuning sums (no JUCE), `src/Tuning` tuning inside the mixer, `src/Tape` recording, `src/Mcp` Claude Desktop's side (a second copy run with `--mcp`, JSON over stdio), `src/Claude` what it may do, `src/Desk192` the Studio 192's own mixer and `src/Speakers` the webhook to Home Assistant (both on the server's threads, never the message thread), `src/Startup.h` opening with Windows, `src/Again` opening again after a crash, `src/Reduction` how far a compressor turns down, `src/Plugins` finding VST3s in a separate copy of the program, `src/Server` the screen's way in, `src/Main` windows and options, `src/Pretend.h` made-up card and band, `web/` screen (no build step), `testplugins/` plugins that misbehave, and a pretend WaveShell.
 
 ## Traps
 - On the fly, `Soundcheck::follow` works everything out again twice a second and `Mixer::followMonitors` moves the sends once a second. The 0 line comes from where the faders started, or they'd chase their own moves.
@@ -42,6 +44,10 @@ Owner: Glen (bass, sound, lights). Plain, short Australian English on screen. Th
 - Clicks are lost if the screen redraws between press and release: `held` stops that.
 - Instruments are averaged over 0.4 s before the soundcheck sees them, or drums never count as playing.
 
+- A speaker's EQ is `Node::tuning`, never changed once handed over: make a new `Tuning` and call `putTuning`. It runs after Main's copy for recording and before the fader and limit.
+- A file called `room-on` in a pretend mixer's folder quietens the band and lets the mics hear the speakers.
+- The page is drawn again whenever something changes, so a file picker can't be on it: make one when it's needed.
+
 ## Licence
 AGPLv3 only, because JUCE is used under the AGPLv3 and ASIO and VST3 under the GPLv3. Anything added has to fit with that, and goes in THIRD-PARTY.txt. Keep the link to the code on the phone page and in Setup.
 
@@ -49,4 +55,4 @@ AGPLv3 only, because JUCE is used under the AGPLv3 and ASIO and VST3 under the G
 Set VERSION and CHANGELOG on a branch, and once that's green merge it into main with Glen's OK. The workflow tests it all again and, if that version isn't out yet, publishes the release that the Update button finds (Glen, 27/12/2026: "GitHub publishes them itself").
 
 ## Checks
-`ninja -C build && ./build/EngineTests_artefacts/Release/EngineTests && ./build/SoundcheckTests && python -m pytest -q tests`. `python tools/hammer.py` makes random changes for a couple of minutes. Windows-only tests need the pretend ASIO driver (see the workflow).
+`ninja -C build && ./build/EngineTests_artefacts/Release/EngineTests && ./build/SoundcheckTests && ./build/TuneTests && python -m pytest -q tests`. `python tools/hammer.py` makes random changes for a couple of minutes. Windows-only tests need the pretend ASIO driver (see the workflow).

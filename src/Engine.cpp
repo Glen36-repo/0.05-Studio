@@ -104,6 +104,31 @@ void Crossover::run (float* low, float* high, int n, int ch)
         }
 }
 
+void TuneEq::run (const Tuning* t, juce::AudioBuffer<float>& buf, int chans, int n, double rate)
+{
+    const int want = t != nullptr && t->on ? t->num : 0;
+    if (left <= 0 && (want != num || (want != 0 && ! juce::exactlyEqual (at, rate))))
+    {
+        was = now; now = {}; num = want; at = rate;
+        if (want != 0)
+            for (int c = 0; c < 2; ++c)
+                for (auto& b : t->bands[c]) if (b.on && now.size[c] < tune::maxBands) now.f[c][now.size[c]++] = tune::Biquad::peak (b, rate);
+        left = fade = juce::jmax (1, (int) (0.04 * rate));
+    }
+    if (left <= 0 && num == 0) return;
+    for (int c = 0; c < chans; ++c)
+    {
+        float* d = buf.getWritePointer (c);
+        for (int i = 0; i < n; ++i)
+        {
+            const float x = d[i], y = one (now, c, x);
+            d[i] = left > i ? y + (one (was, c, x) - y) * (float) (left - i) / (float) fade : y;
+        }
+    }
+    left = juce::jmax (0, left - n);
+    for (int c = 0; c < chans; ++c) for (auto& z : now.z[c]) if (! std::isfinite (z[0])) z[0] = z[1] = 0;
+}
+
 void Strip::prepare (int block)
 {
     buf.setSize (2, block); buf.clear();
@@ -335,6 +360,30 @@ static float holdUnder (AudioBuffer<float>& buf, int chans, int n, float ceil, d
     return least;
 }
 
+void Engine::runProbe (const float* const* in, int numIn, float* const* out, int numOut, int off, int n)
+{
+    Probe* p = probe;
+    if (p == nullptr || p->done) return;
+    if (sound.get() > 0) p->stop = true;                 // the mics are coming on: get out of the way
+    else if (soundRamp.from > 0) return;                 // still fading out
+    const float down = 1.0f / (float) (0.01 * sampleRate);
+    int at = p->at;
+    const int size = (int) p->play.size();
+    for (int i = off; i < off + n && at < size; ++i, ++at)
+    {
+        if (p->stop && (p->fade -= down) <= 0) { p->cut = true; at = size; break; }
+        if (p->out >= 0 && p->out < numOut && out[p->out] != nullptr) out[p->out][i] += p->play[(size_t) at] * p->fade;
+        for (size_t k = 0; k < p->in.size(); ++k)
+        {
+            const int c = p->in[k];
+            const float x = c >= 0 && c < numIn && in[c] != nullptr ? in[c][i] : 0.0f;
+            p->heard[k][(size_t) at] = std::isfinite (x) ? x : 0.0f;
+        }
+    }
+    p->at = at;
+    if (at >= size) p->done = true;
+}
+
 void Engine::toOutput (Strip& s, float* const* out, int numOut, int off, int n, bool mono)
 {
     const auto lim = s.ceiling.step (n / sampleRate);
@@ -469,6 +518,7 @@ void Engine::chunk (const float* const* in, int numIn, float* const* out, int nu
             AudioBuffer<float> part (at, 2, n);
             holdUnder (part, 2, n, dbGain (s.ceiling.get()), sampleRate, copyLimit);
         }
+        s.eq.run (node.tuning.get(), s.buf, isMain ? 2 : 1, n, sampleRate);     // after the copy for recording: the speakers need it, a recording doesn't
         for (int c = 0; c < (isMain ? 2 : 1); ++c)
             ramp (s.buf.getWritePointer (c), n, dbGain (fader.from) * (1 - mute.from) * duck.from * soundRamp.from,
                                                 dbGain (fader.to) * (1 - mute.to) * duck.to * soundRamp.to);
@@ -496,6 +546,8 @@ void Engine::chunk (const float* const* in, int numIn, float* const* out, int nu
             toneAt = std::fmod (toneAt + inc, juce::MathConstants<double>::twoPi);
         }
     }
+
+    runProbe (in, numIn, out, numOut, off, n);
 
     // Last thing before the speakers.
     for (int c = 0; c < numOut; ++c)

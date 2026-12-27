@@ -1,11 +1,12 @@
 // A pretend Studio 192 with a made-up band playing into it, for trying things without the real one.
 #pragma once
+#include "Tune.h"
 #include <juce_audio_devices/juce_audio_devices.h>
 
 class PretendCard : public juce::AudioIODevice, private juce::Thread
 {
 public:
-    explicit PretendCard (const juce::File& f) : AudioIODevice ("Pretend Studio 192", "Pretend"), Thread ("pretend card"), off (f) {}
+    explicit PretendCard (const juce::File& f) : AudioIODevice ("Pretend Studio 192", "Pretend"), Thread ("pretend card"), off (f), room (f.getSiblingFile ("room-on")) {}
     ~PretendCard() override { close(); }
     static constexpr int ins = 26, outs = 32;
     juce::StringArray names (const char* what, int n) const { juce::StringArray a; for (int i = 1; i <= n; ++i) a.add (juce::String (what) + " " + juce::String (i)); return a; }
@@ -34,9 +35,16 @@ private:
     {
         juce::AudioBuffer<float> in (ins, size), out (outs, size);
         juce::Random rnd (5);
+        // With a file called room-on there, the band is quiet and the mics hear the speakers: a tuning mic on input 9 with a boomy
+        // 125 Hz, and each singer's mic its own monitor (outputs 3 to 5), keenest at 2500 Hz.
+        bool inRoom = false;
+        std::vector<std::vector<float>> late (4, std::vector<float> (400, 0.0f));
+        const auto boom = tune::Biquad::peak ({ 125, 9, 3 }, rate), keen = tune::Biquad::peak ({ 2500, 14, 8 }, rate);
+        double mem[4][2] {};
         double t = 0, next = juce::Time::getMillisecondCounterHiRes();
         for (int n = 0; ! threadShouldExit(); ++n)
         {
+            if (n % 50 == 0) inRoom = room.exists();
             if (n % 50 == 0) while (off.exists() && ! threadShouldExit()) sleep (50);       // goes quiet and says nothing, as real ones can
             for (int i = 0; i < size; ++i, t += 1 / rate)
             {
@@ -49,6 +57,24 @@ private:
                                       std::sin (tau * 60 * t) * 0.4 * kick + hiss * 0.15 * snare, std::sin (tau * 60 * t) * 0.4 * kick + hiss * 0.12 * snare };
                 for (int c = 0; c < ins; ++c) in.setSample (c, i, c < 8 ? (float) (s[c] + hiss * 0.0003) : 0.0f);
             }
+            if (inRoom)
+                for (int i = 0; i < size; ++i)
+                {
+                    float heard[4] {};
+                    for (int c = 0; c < 8; ++c) heard[3] += out.getSample (c, i) * 0.3f;
+                    for (int c = 0; c < 3; ++c) heard[c] = out.getSample (c + 2, i) * 0.2f;
+                    for (int c = 0; c < 4; ++c)
+                    {
+                        const auto& f = c == 3 ? boom : keen;
+                        const double y = f.b0 * heard[c] + mem[c][0];
+                        mem[c][0] = f.b1 * heard[c] - f.a1 * y + mem[c][1]; mem[c][1] = f.b2 * heard[c] - f.a2 * y;
+                        float& spot = late[(size_t) c][(size_t) roomAt];
+                        in.setSample (c == 3 ? 8 : c, i, spot + (float) (rnd.nextDouble() - 0.5) * 0.0003f);
+                        spot = (float) y;
+                    }
+                    for (int c = 3; c < 8; ++c) in.setSample (c, i, 0);
+                    roomAt = (roomAt + 1) % 400;
+                }
             cb->audioDeviceIOCallbackWithContext (in.getArrayOfReadPointers(), ins, out.getArrayOfWritePointers(), outs, size, {});
             next += 1000.0 * size / rate;
             const double left = next - juce::Time::getMillisecondCounterHiRes();
@@ -56,7 +82,8 @@ private:
             else if (left < -200) next = juce::Time::getMillisecondCounterHiRes();
         }
     }
-    const juce::File off;                                // there while the card is switched off
+    const juce::File off, room;                          // off: there while the card is switched off
+    int roomAt = 0;
     double rate = 48000;
     int size = 128;
     bool opened = false;
