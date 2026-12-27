@@ -9,6 +9,7 @@
 - The EQ is part of the mixer, adds no delay, and sits before the limit. A recording of the main output doesn't have it. Scenes don't change it.
 - Claude can read how a speaker is tuned, and start a measurement when asked.
 - Not tried yet with the real speakers and mics.
+- The hidden copy that watches for a crash always closes with the mixer, so an update or uninstall can't get stuck on it.
 
 ## 0.9.0
 **Learn keeps the monitors, and you can see and change what it learned** (Glen, 27/12/2026).
