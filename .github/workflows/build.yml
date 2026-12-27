@@ -23,6 +23,10 @@ jobs:
           choco install innosetup --no-progress -y
           python -m pip install -q pytest playwright pillow
           python -m playwright install chromium
+      - name: Check the installer's script compiles, before the long part
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "/DAppVersion=0.0.1" "/DExe=$env:ProgramFiles\Git\bin\bash.exe" "/DWebView=$env:ProgramFiles\Git\bin\bash.exe" "/O$env:RUNNER_TEMP\script" installer\studio-mix.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
       - uses: actions/cache@v4
         with:
           path: build
