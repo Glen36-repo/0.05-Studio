@@ -14,7 +14,7 @@ public:
     explicit Desk192 (int fixedPort = 0) : fixed (fixedPort) {}
 
     // {tool, with} as Claude asks it. {ok, answer} or {ok, error}. did: what to tell Glen, empty if nothing changed.
-    // Takes up to a few seconds, so never on the message thread.
+    // Usually takes a few seconds, up to half a minute if the 192 is slow, so never on the message thread.
     juce::var ask (const juce::var& request, juce::String& did);
     static bool knows (const juce::String& tool) { return tool == "get_192" || tool == "set_192" || tool == "undo_192"; }
 
@@ -40,7 +40,7 @@ private:
     int findPort() const;
     juce::String signOn (std::unique_ptr<juce::StreamingSocket>&, State&);
     juce::String read (State&);
-    juce::String change (const Moves&, State& before, State& after);
+    juce::String change (const Moves&, std::unique_ptr<juce::StreamingSocket>, State& before, State& after);
     juce::var changed (const Moves&, const State& before, const State& after, juce::String& did);
 
     int fixed;

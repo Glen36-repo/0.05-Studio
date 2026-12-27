@@ -1,7 +1,7 @@
 # Changes
 
 ## 0.6.1
-- Claude can find the Studio 192's own mixer after Universal Control restarts. Its address had changed, and 0.6.0 only tried the old one.
+- Claude can find the Studio 192's own mixer after Universal Control restarts. Its address had changed, and 0.6.0 only tried the old one. It looks over one connection, because PreSonus's service is slow when there are several.
 
 ## 0.6.0
 - **Speakers**: On and Off at the top of the screen, sent to Home Assistant through a webhook. Home Assistant decides what gets switched. On waits for silence, and Off fades the sound out first, so the speakers don't thump. Put the webhook's address in Setup. Claude can press them too when asked.

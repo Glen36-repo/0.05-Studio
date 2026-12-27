@@ -25,7 +25,7 @@ class Pretend192:
             "global": {"values": {"samplerate": "44.1 kHz", "phones1_src": 0, "phones2_src": 0.125, "spdif_src": 1}}}, "shared": {"strings": []}}
         for i in (*range(9, 11), *range(27, 35)):                   # linked, and panned apart
             self.tree["children"]["line"]["children"][f"ch{i}"]["values"].update(link=1, pan=(i + 1) % 2)
-        self.got, self.stuck, self.quiet, self.address, self.asked, self.live = [], set(), False, 0x69, [], None
+        self.got, self.stuck, self.quiet, self.address, self.asked, self.live, self.calls = [], set(), False, 0x69, [], None, 0
         self.s = socket.create_server(("127.0.0.1", 0))
         self.port = self.s.getsockname()[1]
         threading.Thread(target=self.serve, daemon=True).start()
@@ -47,6 +47,7 @@ class Pretend192:
                 c, _ = self.s.accept()
             except OSError:
                 return
+            self.calls += 1
             threading.Thread(target=self.talk, args=(c,), daemon=True).start()
 
     def talk(self, c):
@@ -144,9 +145,10 @@ def test_it_finds_the_mixer_when_its_address_changes(desk):
     assert desk.asked == [0x69]
     desk.live = {"id": "Synchronize", "children": {k: desk.tree["children"][k] for k in ("line", "main")}}     # a StudioLive on the same PC isn't it
     for new in (0x66, 0x73):
-        desk.address, desk.asked = new, []
+        desk.address, desk.asked, desk.calls = new, [], 0
         assert c.ok("set_192", changes=[{"channel": "Mic 1", "control": "mute", "to": new == 0x66}])["all_took"]
         assert desk.value("line/ch1/mute") == (new == 0x66)
+        assert desk.calls == 2                                      # one to look and change, one to check
         desk.asked = []
         c.ok("get_192")
         assert desk.asked == [new]                                  # it remembers
