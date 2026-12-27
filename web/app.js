@@ -65,6 +65,8 @@ const fader = (at, v, name, meters) => `<div class="fader" tabindex="0" role="sl
   <div class="tick zero" style="bottom:82%"><span>0</span></div><div class="tick" style="bottom:55%"><span>10</span></div><div class="tick" style="bottom:28%"><span>20</span></div>
   <div class="slot"></div>${meters}<div class="cap"></div></div>`;
 const meter = (id, n) => `<div class="meter"><i data-meter="${id}:${n}"></i></div>`;
+// how far the compressor that's turning down the most is doing it: a bar down from the top, 20 dB in all
+const squash = (s) => { const p = s.dry ? [] : s.plugins.filter((p) => p.says && p.on && !p.fault); return p.length ? `<div class="squash" data-squash="${p.map((x) => x.id).join(' ')}" title="Gain reduction: ${esc(p.map((x) => x.name).join(', '))}"><b></b><i></i></div>` : ''; };
 const reading = (at, v, name) => `<button class="db" data-type="${at}" data-db="${at}" aria-label="${esc(name)} level, type a number">${db(v)}</button>`;
 const slide = (at, v, name, col = 'f') => `<div class="slide ${col}" tabindex="0" role="slider" aria-label="${esc(name)}" aria-valuemin="-100" aria-valuemax="10" aria-valuenow="${v}" aria-valuetext="${db(v)} dB" data-fader="${at}" data-flat style="--pos:${toPos(v)}"><span>${esc(name)}</span><i></i><b data-db="${at}">${db(v)}</b></div>`;
 const RANGE = { pos: (v, lo, hi, log) => log ? Math.log(v / lo) / Math.log(hi / lo) : (v - lo) / (hi - lo), at: (p, lo, hi, log) => log ? lo * (hi / lo) ** p : lo + p * (hi - lo) };
@@ -181,7 +183,7 @@ const stripHtml = (s) => `<section class="strip ${cls(s)}" aria-label="${esc(s.n
   <div class="plugs">${plugList(s)}</div>
   <div class="mini"><span>${s.dry ? 'Plugins off' : 'Plugins'}</span><b class="${s.ms > 0.05 ? 'amber' : ''}">${ms(s.ms)}</b></div>
   ${pan(s)}
-  ${fader(s.id + '/fader', s.fader, s.name, meter(s.id, 2) + (s.stereo ? meter(s.id, 3) : ''))}
+  ${fader(s.id + '/fader', s.fader, s.name, meter(s.id, 2) + (s.stereo ? meter(s.id, 3) : '') + squash(s))}
   ${reading(s.id + '/fader', s.fader, s.name)}
   <div class="chip" data-chip="${s.id}">&nbsp;</div>
   <div class="ms"><button class="mute" data-flip="${s.id}/mute" aria-pressed="${s.mute}" aria-label="Mute ${esc(s.name)}">M</button>${S.soloOut >= 0 ? `<button class="solo" data-flip="${s.id}/solo" aria-pressed="${s.solo}" aria-label="Solo ${esc(s.name)}">S</button>` : ''}</div>
@@ -193,7 +195,7 @@ const drawMix = () => {
   <div class="row grow" style="align-items:stretch;gap:12px;min-height:0"><div class="strips">${sources().filter(LAYERS[layer]).map(stripHtml).join('')}</div>
   <aside class="panel outs col" aria-label="Outputs" style="padding:12px"><h2 style="font-size:15px">Outputs</h2>
     <div class="set">${S.mixes.map((m, i) => `<div class="o">${reading(m.id + '/fader', m.fader, m.name)}${fader(m.id + '/fader', m.fader, m.name + ' monitor', meter(m.id, 2))}<button class="who" data-mix="${i}">${esc(m.name)}</button></div>`).join('')}
-    <div class="m">${reading('main/fader', S.main.fader, 'Main')}${fader('main/fader', S.main.fader, 'Main', meter('main', 2) + meter('main', 3))}<button class="who" data-rack="main">MAIN</button></div></div>
+    <div class="m">${reading('main/fader', S.main.fader, 'Main')}${fader('main/fader', S.main.fader, 'Main', meter('main', 2) + meter('main', 3) + squash(S.main))}<button class="who" data-rack="main">MAIN</button></div></div>
     <div><span class="soft">Groups</span>${S.groups.map((g, i) => slide('group/' + i, g.level, g.name, 'vgf'[i])).join('')}</div>
     <div class="keys"><button data-do="mutefx" aria-pressed="${fxOff}" class="${fxOff ? 'on' : ''}">Mute FX</button><button data-do="tap">Tap ${Math.round(S.bpm)}</button><button data-do="dry" aria-pressed="${dry}" class="${dry ? 'on' : ''}">Plugins off</button></div>
   </aside></div>`;
@@ -398,6 +400,7 @@ const paint = () => {
   $$('[data-num]').forEach((el) => { const [id, n] = el.dataset.num.split(':'), v = M.strips[id]?.[n] ?? -100; el.textContent = v < -70 ? '\u2013' : db(v); });
   $$('[data-lev]').forEach((el) => { el.style.clipPath = `inset(0 ${100 - 100 * Math.max(0, Math.min(1, ((M.ins[el.dataset.lev] ?? -100) + 60) / 60))}% 0 0)`; });
   $$('[data-lim]').forEach((el) => { const v = M.strips[el.dataset.lim]?.[4] ?? 0; el.textContent = v < -0.3 ? `Held back ${Math.abs(v).toFixed(0)} dB` : ''; });
+  $$('[data-squash]').forEach((el) => { const v = Math.max(0, ...el.dataset.squash.split(' ').map((id) => -(M.less?.[id] ?? 0))); el.lastChild.style.height = Math.min(100, v * 5) + '%'; el.firstChild.textContent = v > 0.05 ? v.toFixed(v < 9.95 ? 1 : 0) : ''; });
   $$('[data-less]').forEach((el) => { const v = M.less?.[el.dataset.less] ?? 0; el.textContent = v < -0.05 ? `Turning down ${Math.abs(v).toFixed(1)} dB` : 'Not turning down'; });
   $$('[data-chip]').forEach((el) => {
     const s = byId(el.dataset.chip), m = M.strips[s?.id];

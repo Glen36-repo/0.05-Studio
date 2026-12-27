@@ -232,3 +232,6 @@ def test_the_rack_shows_how_far_a_compressor_turns_down(app, page):  # noqa: F81
     app.ok("turn", id=kit, index=1, to=0.25)
     page.click('.name[data-rack="ch6"]')
     page.wait_for_function("document.querySelector('[data-less]')?.textContent === 'Turning down 6.0 dB'")
+    page.click("nav [data-view=Mix]")
+    page.wait_for_function("document.querySelector('[data-squash] b')?.textContent === '6.0' && document.querySelector('[data-squash] i').style.height === '30%'")
+    assert page.locator("[data-squash]").count() == 1       # only on channels with a compressor that says
