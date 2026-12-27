@@ -87,6 +87,8 @@ private:
     static juce::var tidyLearned (const juce::var&);     // from a file: only what makes sense
     void learnMonitors (juce::StringArray& names);
     std::vector<Source> sources (bool fromCheck, double secs);
+    std::vector<std::pair<std::string, float>> mixFor (const Strip& mix, std::vector<Source>, bool asLearned);
+    bool followMonitors();                               // on the fly: one small move towards what each monitor should be. true once they're all there
     Balance balance (double secs);
     juce::var startSoundcheck (const juce::var&);
     void endSoundcheck (const juce::String& why = {});
@@ -150,6 +152,10 @@ private:
     juce::var learned;
     std::vector<std::pair<juce::String, float>> guard;   // where the monitor sends were, in case turning them up starts feedback
     double guardLeft = 0;
+    // the soundcheck's own moves of monitor sends: where it left each, which have got there, and which somebody else has moved since
+    std::map<juce::String, float> followed;
+    juce::StringArray arrived, letGo;
+    int followTicks = 0;
     std::map<int, double> fullFor;
     int phonePort = 0;
     std::atomic<bool> leaving { false };

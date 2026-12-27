@@ -271,7 +271,7 @@ const drawMonitors = () => {
 const kindCls = (k) => 'vgbdo'.includes(k) ? k : k === 'x' ? 'wrong' : k === 'k' ? 'k' : 'm';
 const STEP = { band: 'Band together', mon: 'Monitor mixes', lock: 'Lock' };
 const checkOn = () => M?.check && M.check.state === 'running';
-const checkSteps = (c) => c.byStep ? `<ol class="steps">${c.steps.map((x, i) => `<li class="${x.state}"><button data-goto="${i}" ${c.state === 'running' ? '' : 'disabled'}><span>${i + 1}</span>${esc(x.id ? byId(x.id)?.name : STEP[x.what])}<small>${x.state === 'done' ? 'Done' : ''}</small></button></li>`).join('')}</ol>` : '<p class="soft" style="line-height:1.6">Play anything, all together or in bits. It listens until it has heard 20 seconds of everyone, then sets the faders.</p>';
+const checkSteps = (c) => c.byStep ? `<ol class="steps">${c.steps.map((x, i) => `<li class="${x.state}"><button data-goto="${i}" ${c.state === 'running' ? '' : 'disabled'}><span>${i + 1}</span>${esc(x.id ? byId(x.id)?.name : STEP[x.what])}<small>${x.state === 'done' ? 'Done' : ''}</small></button></li>`).join('')}</ol>` : '<p class="soft" style="line-height:1.6">Play anything, all together or in bits. It slowly corrects the faders and monitors while you play, and locks once it has heard everyone and the mix has settled.</p>';
 const checkPrompt = (c) => `<span class="over">${esc(c.prompt.over)}</span><h2>${esc(c.prompt.big)}</h2><span class="under">${esc(c.prompt.under)}</span>`;
 const checkCards = (c) => c.cards.map((x) => { const s = byId(x.id); return s ? `<button class="cc ${cls(s)} ${x.state.replace(/ /g, '')}" data-card="${x.id}"><b>${esc(s.name)}</b><span class="lev2"><i style="width:${x.heard * 100}%"></i></span><span class="row"><small>${esc(x.note)}</small><b class="end">${db(x.fader)}</b></span></button>` : ''; }).join('');
 // What Learn saved: the PA's balance, and what each person had in their speaker. A soundcheck goes back to these.
@@ -306,7 +306,7 @@ const drawCheck = () => {
   const down = S.inputs.filter((s) => s.fader <= -60 && !s.mute && s.in >= 0).length, f = S.finds;
   return `<section class="panel col" style="width:360px;flex:none"><h2>AUTO soundcheck</h2><span class="soft">Listens to each part after its plugins and sets the faders to their targets. Then it locks, and nothing moves by itself.</span>
     <div class="seg wide"><button data-pickmode="0" aria-pressed="${!byStep}">On the fly</button><button data-pickmode="1" aria-pressed="${byStep}">Step by step</button></div>
-    <span class="soft">${byStep ? 'Calls people up one at a time: instruments, the band together, then each singer.' : 'The band mucks around for about 5 minutes, in any order.'}</span>
+    <span class="soft">${byStep ? 'Calls people up one at a time: instruments, the band together, then each singer.' : 'The band mucks around, in any order. It slowly corrects the mix as you play, then locks once it settles.'}</span>
     <div class="row"><span class="grow">Set the monitor mixes too</span><button class="switch" role="switch" aria-checked="${withMonitors}" aria-label="Set the monitor mixes too" data-do="withMonitors"></button></div>${withMonitors ? monitorPlan() : ''}
     ${down ? `<div class="amber">${down} fader${down > 1 ? 's are' : ' is'} all the way down, so there\u2019s nothing to start from.</div><button data-do="bringUp">Bring ${down > 1 ? 'them' : 'it'} up to \u221212</button>` : ''}
     <button class="go" style="min-height:64px;font-size:20px;margin-top:auto" data-do="startCheck">START</button></section>

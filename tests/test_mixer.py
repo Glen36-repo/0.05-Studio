@@ -431,6 +431,27 @@ def test_learn_keeps_the_monitors_and_a_soundcheck_goes_back_to_them(app):
     assert app.wait(lambda: abs(sends("ch1")[0] + 8) < 0.1 and sends("ch2")[1] == -100, 5)
 
 
+def test_the_monitors_follow_while_the_band_plays_and_let_go_of_a_hand(app):
+    stew = app.state()["mixes"][0]["id"]
+    send = lambda i: app.strip(i)["sends"][0]  # noqa: E731
+    app.set(**UP, ch1__send__0=-8, ch6__send__0=-14, ch7__send__0=-10)
+    assert app.wait(lambda: app.do("learn")["ok"], 40)
+    app.ok("learnedSend", id=stew, strip="ch1", to=-2)
+    app.ok("learnedSend", id=stew, strip="ch6", to=-8)
+    app.ok("startCheck", steps=False, monitors=True)
+    assert app.wait(lambda: send("ch6") > -13.5, 30) and app.meters()["check"]["state"] == "running"
+    a, t = send("ch6"), time.time()
+    time.sleep(4)
+    assert 0.5 < send("ch6") - a < 0.3 * (time.time() - t + 1) + 0.1        # creeping, not jumping
+    app.set(ch6__send__0=-20)
+    time.sleep(3)
+    assert send("ch6") == -20 and app.meters()["check"]["state"] == "running"
+    app.ok("stop")
+    was = send("ch1")
+    time.sleep(2)
+    assert send("ch1") == was
+
+
 def test_moving_a_fader_by_hand_or_stop_ends_its_part_in_auto(app):
     app.set(**UP)
     app.ok("startCheck", steps=True, monitors=False)

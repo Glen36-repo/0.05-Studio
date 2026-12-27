@@ -14,7 +14,7 @@ One of three: **Auto Mix Live** (0.05-auto-mix) looks after the StudioLive 24R a
 The sound is always off when it opens. STOP turns it off straight away.
 
 ## AUTO
-Bring the faders up roughly, then AUTO > START and play. It listens to each part after its plugins, moves faders 6 dB at most, sets the monitor mixes, then locks. Undo puts everything back. Learn saves the mix you have, monitors too, for the scene you're in. What it learned is on the same screen, for the PA and each monitor, and you can touch any of it up. A monitor that hasn't been learned is built from its Auto recipe.
+Bring the faders up roughly, then AUTO > START and play. It listens to each part after its plugins and slowly corrects the faders, 6 dB at most, and the monitor mixes while you play. It locks once the mix has settled. Step by step calls people up one at a time instead. Undo puts everything back. Learn saves the mix you have, monitors too, for the scene you're in. What it learned is on the same screen, for the PA and each monitor, and you can touch any of it up. A monitor that hasn't been learned is built from its Auto recipe.
 
 ## Phones
 Monitors > Phones, then each person scans their own code on the same Wi-Fi. A phone can only change its own monitor. The installer lets it through Windows Firewall, for the local network only.

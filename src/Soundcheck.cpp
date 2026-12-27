@@ -100,7 +100,7 @@ vector<Soundcheck::Move> Soundcheck::feedback (const string& id)
     return back;
 }
 
-void Soundcheck::measure (Part& p, double secs)
+void Soundcheck::measure (Part& p, double secs, double longer)
 {
     Vals db; vector<double> ds;
     for (auto& f : p.frames) if (f.band || ! p.vocal()) { db.push_back (f.db); ds.push_back (f.dt); }
@@ -120,16 +120,21 @@ void Soundcheck::measure (Part& p, double secs)
     Vals used;
     double got = 0;
     for (size_t i = 0; i < db.size(); ++i) if (db[i] >= cut) p.heard += ds[i];
-    for (size_t i = db.size(); i-- > 0 && got < secs;) if (db[i] >= cut) { used.push_back (db[i]); got += ds[i]; }
+    size_t recent = 0;
+    for (size_t i = db.size(); i-- > 0 && got < std::max (secs, longer);)
+        if (db[i] >= cut) { used.push_back (db[i]); got += ds[i]; if (recent == 0 && got >= secs) recent = used.size(); }
+    // the louder of lately and the longer look back: a quiet verse shouldn't turn anyone up
+    if (const Vals lately (used.begin(), used.begin() + (long) recent); recent > 0 && loudness (lately).value_or (-120.0f) > loudness (used).value_or (-120.0f)) used = lately;
     p.level = got >= 1.0 ? loudness (used) : std::nullopt;
     if (p.vocal() && used.size() >= 20) p.top = std::max (p.top, percentile (used, 90));
 }
 
+// On the fly it's worked out again and again, so from where the faders started: our own moves can't push it about.
 // Comparing with the same parts' targets makes the line right whoever has been heard so far.
 void Soundcheck::setLine (const vector<Part*>& v)
 {
     double now = 0, want = 0;
-    for (auto* p : v) if (p->level && ! p->down()) { now += power (*p->level + p->fader + p->offset); want += power (target (p->id)); }
+    for (auto* p : v) if (p->level && ! p->down()) { now += power (*p->level + p->fader + (steps_ ? p->offset : 0.0f)); want += power (target (p->id)); }
     if (want > 0) line = toDb (now / want);
 }
 
@@ -140,14 +145,38 @@ void Soundcheck::aim (const vector<Part*>& v)
         if (! line || ! p->level || p->down() || p->byHand || p->skipped) continue;
         const float want = *line + target (p->id) - *p->level - p->fader;
         const float goal = std::max (-limitDb, std::min ({ limitDb, want, std::max (0.0f, topDb - p->fader) }));
-        if (! p->set || std::abs (goal - p->goal) >= closeDb) p->goal = std::abs (goal - p->offset) >= closeDb ? goal : p->offset;
-        p->missing = std::abs (want - p->goal) > 1.0f ? want - p->goal : 0.0f;
+        if (! p->set || std::abs (goal - p->goal) >= (! steps_ && p->done() ? driftDb : closeDb)) p->goal = std::abs (goal - p->offset) >= closeDb ? goal : p->offset;
+        p->missing = std::abs (want - goal) > 1.0f ? want - goal : 0.0f;
         p->set = p->level;
     }
 }
 
+// On the fly, while the band plays: works everything out again from what's been heard so far, and locks once it has settled.
+void Soundcheck::follow()
+{
+    const auto all = active();
+    vector<Part*> heard, ready;
+    for (auto* p : all)
+    {
+        const auto was = p->level;
+        measure (*p, need ("fly"), trackSecs);
+        if (p->set && (! p->level || p->heard < firstSecs)) p->level = was;     // stopped playing: keep what's known
+        p->full = p->full || p->heard >= need ("fly");
+        if (known (*p)) heard.push_back (p);
+    }
+    const auto inst = band(), base = inst.empty() ? singers() : inst;          // no instruments: compare the singers with each other
+    for (auto* p : base) if (known (*p) && ! p->down() && ! p->byHand) ready.push_back (p);
+    if (! ready.empty() && (line || ready.size() >= std::min (base.size(), std::max<size_t> (2, (base.size() + 1) / 2)))) setLine (ready);
+    aim (heard);
+    const bool there = line && (! monitors || monitorsThere) && std::all_of (all.begin(), all.end(), [this] (auto* p) { return p->done() && sure (*p); });
+    if (! there) steadyAt = -1;
+    else if (steadyAt < 0) steadyAt = t;
+    else if (t - steadyAt >= steadySecs) state = locked;
+}
+
 void Soundcheck::think()
 {
+    if (! steps_) return follow();
     double secs;
     const auto listening = focus (secs);
     for (auto* p : listening)
@@ -155,19 +184,6 @@ void Soundcheck::think()
         const auto was = p->set;
         measure (*p, secs);
         if (was && p->level && *p->level < *was + louderDb) p->level = was;     // set, and not clearly louder: leave it
-    }
-    if (! steps_)
-    {
-        const auto inst = band(), base = inst.empty() ? singers() : inst;      // no instruments: compare the singers with each other
-        vector<Part*> ready, heard;
-        for (auto* p : base) if (p->heard >= secs && p->level && ! p->down()) ready.push_back (p);
-        const size_t enough = std::min (base.size(), std::max<size_t> (2, (base.size() + 1) / 2));
-        if (! line && ! ready.empty() && ready.size() >= enough) setLine (ready);
-        for (auto* p : active()) if (p->heard >= secs) heard.push_back (p);
-        aim (heard);
-        const auto all = active();
-        if (line && std::all_of (all.begin(), all.end(), [] (auto* p) { return p->done(); }) && (! monitors || (built && t - builtAt > 4))) state = locked;
-        return;
     }
     const auto s = steps()[(size_t) step];
     if (s.what == "inst") { auto* p = find (s.id); if (p->skipped || p->heard >= secs) { p->checked = true; next(); } }
@@ -193,10 +209,7 @@ void Soundcheck::think()
 
 bool Soundcheck::monitorTurn() const
 {
-    if (steps_) return steps()[(size_t) step].what == "mon";
-    if (! line) return false;
-    for (auto& p : parts) if (! p.done()) return false;
-    return true;
+    return steps_ && steps()[(size_t) step].what == "mon";
 }
 
 void Soundcheck::next() { ++step; advance (false); }
@@ -224,9 +237,9 @@ string Soundcheck::press (const string& b, const string& id, int to)
     const auto now = s[(size_t) step];
     auto* p = find (id.empty() ? now.id : id);
     if (b == "lock") state = locked;
-    else if (b == "skip" && ! id.empty()) { if (! p) return "No such part"; p->skipped = ! p->skipped; if (! p->skipped) p->forget(); }
-    else if (b == "redo" && ! id.empty()) { if (! p) return "No such part"; p->forget(); }
-    else if (b == "mode") { steps_ = to != 0; if (steps_) { step = 0; advance (true); } }
+    else if (b == "skip" && ! id.empty()) { if (! p) return "No such part"; p->skipped = ! p->skipped; if (! p->skipped) p->forget(); unsettle(); }
+    else if (b == "redo" && ! id.empty()) { if (! p) return "No such part"; p->forget(); unsettle(); }
+    else if (b == "mode") { steps_ = to != 0; unsettle(); if (steps_) { step = 0; advance (true); } }
     else if (! steps_) return "Tap a part instead";
     else if (b == "skip")
     {
@@ -276,7 +289,7 @@ vector<Soundcheck::Move> Soundcheck::glide (double secs)
     for (auto* p : downs.empty() ? todo : downs)
     {
         const float gap = p->goal - p->offset;
-        p->offset += std::copysign (std::min ((float) (rateDbSecs * secs), std::abs (gap)), gap);
+        p->offset += std::copysign (std::min ((float) ((steps_ ? rateDbSecs : slowDbSecs) * secs), std::abs (gap)), gap);
         if (std::abs (p->goal - p->offset) < 0.01f) p->offset = p->goal;
         out.push_back ({ p->id, p->fader + p->offset, false });
     }
@@ -304,7 +317,7 @@ vector<Soundcheck::Card> Soundcheck::cards() const
         string st, note;
         if (p.skipped) { st = "skipped"; note = "Tap to include"; frac = 0; }
         else if (p.byHand) { st = "by hand"; note = "You moved it. Tap to hear again"; }
-        else if (p.set) { st = p.done() ? "set" : "moving"; note = p.missing != 0 ? num (std::abs (p.missing), 0) + " dB " + (p.missing > 0 ? "low" : "high") + ": limit reached" : "Tap to hear again"; frac = 1; }
+        else if (p.set) { st = p.done() ? "set" : "moving"; note = p.missing != 0 ? num (std::abs (p.missing), 0) + " dB " + (p.missing > 0 ? "low" : "high") + ": limit reached" : ! steps_ && ! p.full ? num ((float) p.heard, 0) + " of " + num ((float) secs, 0) + " s heard" : "Tap to hear again"; if (steps_ || p.full) frac = 1; }
         else if (p.down()) { st = "fader down"; note = "Bring its fader up"; }
         else if (p.hiss) { st = "hiss"; note = "Only hiss. Is the mic on?"; }
         else if (p.heard >= secs) { st = "heard"; note = "Waiting for more of the band"; }
@@ -325,10 +338,10 @@ Soundcheck::Prompt Soundcheck::prompt() const
         const double secs = need ("fly");
         for (auto& p : parts) if (! p.done() && p.down()) return { "Its fader is all the way down", p.name, "Bring it up, or tap it to skip", p.kind };
         vector<const Part*> left;
-        for (auto& p : parts) if (! p.done() && ! p.set && p.heard < secs) left.push_back (&p);
+        for (auto& p : parts) if (! sure (p)) left.push_back (&p);
         // fewest seconds to go first, so the screen doesn't jump about; the band before the singers
         std::stable_sort (left.begin(), left.end(), [&] (auto* a, auto* b) { const bool x = a->vocal() && ! line, y = b->vocal() && ! line; return x != y ? ! x : a->heard > b->heard; });
-        if (left.empty()) return { "Heard everyone", "SETTING", "Faders are moving", 'a' };
+        if (left.empty()) return { "Heard everyone. Still correcting", "KEEP PLAYING", "It locks once the mix settles", 'a' };
         auto& p = *left[0];
         if (p.hiss) return { "Only hearing hiss from", p.name, "Is the mic switched on?", p.kind };
         return { "Keep mucking around. Still need", p.name, string (p.vocal() ? "to sing over the band for " : "to play for ") + more (secs - p.heard), p.kind };

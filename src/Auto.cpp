@@ -150,6 +150,8 @@ void Mixer::takeFrames()
                 float lo, hi;
                 for (auto& [at, v] : guard) if (auto* p = param (at, lo, hi)) p->set (juce::jmin (p->get(), v), 0.03f);
                 guardLeft = 0;
+                if (check && ! check->byStep())          // or it would only turn them up again
+                    for (auto& m : check->feedback (n.strip->id.toStdString())) if (auto s = strip (m.id)) s->fader.set (m.to, 0.03f);
                 note = n.strip->name + " suddenly got very loud. Feedback? The monitors that were turned up are back down.";
                 ++rev;
                 break;
@@ -172,7 +174,8 @@ void Mixer::takeFrames()
             for (size_t k = 0; k < checkNums.size(); ++k) if (checkNums[k] == howling && ! check->parts[k].skipped) moves = check->feedback (check->parts[k].id);
         for (auto& m : moves) if (auto s = strip (m.id)) s->fader.set (juce::jlimit (offDb, topDb, m.to), m.now ? 0.03f : 0.12f);
         if (! moves.empty()) dirty = true;                // the screen gets these with the meters
-        if (check->monitorsDue())
+        if (check->monitorsDue() && ! check->byStep()) check->monitorsFollowed (followMonitors());
+        else if (check->monitorsDue())
         {
             juce::StringArray ids;
             for (auto& n : engine.graph().mixes) ids.add (n.strip->id);
@@ -218,6 +221,7 @@ var Mixer::startSoundcheck (const var& w)
     if (monitors)
         for (auto* n : const_cast<Graph&> (engine.graph()).all())
             if (n->strip->kind == Strip::input) for (size_t i = 0; i < engine.graph().mixes.size(); ++i) was.emplace_back (n->strip->id + "/send/" + String (i), n->strip->send[i].get());
+    followed.clear(); arrived.clear(); letGo.clear(); guard.clear(); guardLeft = 0;
     check = std::make_unique<Soundcheck> (parts, [this] (const std::string& i) { return targetOf (String (i)); }, (bool) w["steps"], monitors);
     addUndo ("the soundcheck", [this, was] { float lo, hi; for (auto& [at, v] : was) if (auto* p = param (at, lo, hi)) p->set (v, 1.0f); });
     ++rev;
@@ -268,8 +272,11 @@ std::vector<Source> Mixer::sources (bool fromCheck, double secs)
     {
         auto& s = *n.strip;
         Source x { s.id.toStdString(), s.part.load(), false, {} };
-        if (check && fromCheck) x.level = check->levelOf (x.id);
-        if (! x.level && history.count (s.num))
+        // while it's following the band, only what it has heard enough of this time counts, unless it was told to skip the part
+        const bool following = check && fromCheck && check->state == Soundcheck::running && ! check->byStep()
+                            && std::any_of (check->parts.begin(), check->parts.end(), [&] (auto& p) { return p.id == x.id && ! p.skipped; });
+        if (check && fromCheck) x.level = following ? check->knownLevel (x.id) : check->levelOf (x.id);
+        if (! x.level && ! following && history.count (s.num))
         {
             auto v = history[s.num];
             if (const auto most = (size_t) (secs * historyRate); v.size() > most) v.erase (v.begin(), v.end() - (long) most);
@@ -296,19 +303,7 @@ String Mixer::buildMixes (const juce::StringArray& ids, bool undoable, bool asLe
         auto& m = *engine.graph().mixes[i].strip;
         if (! ids.contains (m.id)) continue;
         auto& info = mixInfo (m);
-        auto mineOnly = src;
-        for (auto& s : mineOnly) s.mine = info.mine.contains (String (s.id));
-        // A mix that was learned goes back to how it sounded then. Anything Learn didn't hear stays where it is.
-        std::vector<std::pair<std::string, float>> sends;
-        const auto mon = asLearned ? learned["mon"][juce::Identifier (m.id)] : var();
-        if (mon.isObject())
-        {
-            for (auto& x : src)
-                if (const auto l = mon["sends"][juce::Identifier (String (x.id))]; l.isObject() && x.level)
-                    sends.emplace_back (x.id, learnedSend ((float) (double) l["send"], l["level"].isVoid() ? std::optional<float>() : (float) (double) l["level"], x.level));
-        }
-        else sends = monitorMix (mineOnly, info.recipe);
-        for (auto& [id, to] : sends)
+        for (auto& [id, to] : mixFor (m, src, asLearned))
             if (auto s = strip (id)) { was.emplace_back (s->id + "/send/" + String (i), s->send[i].get()); s->send[i].set (to, 4.0f); }
         info.built = true;
     }
@@ -316,6 +311,58 @@ String Mixer::buildMixes (const juce::StringArray& ids, bool undoable, bool asLe
     guard = was; guardLeft = 12; fullFor.clear();
     dirty = true; ++rev;
     return {};
+}
+
+// What each send of a monitor should be. One that was learned goes back to how it sounded then, and anything Learn didn't hear stays where it is.
+std::vector<std::pair<std::string, float>> Mixer::mixFor (const Strip& m, std::vector<Source> src, bool asLearned)
+{
+    const auto& info = mixInfo (m);
+    const auto mon = asLearned ? learned["mon"][juce::Identifier (m.id)] : var();
+    if (! mon.isObject())
+    {
+        for (auto& s : src) s.mine = info.mine.contains (String (s.id));
+        return monitorMix (src, info.recipe);
+    }
+    std::vector<std::pair<std::string, float>> sends;
+    for (auto& x : src)
+        if (const auto l = mon["sends"][juce::Identifier (String (x.id))]; l.isObject() && x.level)
+            sends.emplace_back (x.id, learnedSend ((float) (double) l["send"], l["level"].isVoid() ? std::optional<float>() : (float) (double) l["level"], x.level));
+    return sends;
+}
+
+bool Mixer::followMonitors()
+{
+    const auto src = sources (true, 360);
+    const bool everyone = check->everyoneKnown();
+    bool there = everyone, moved = false;
+    for (size_t i = 0; i < engine.graph().mixes.size(); ++i)
+    {
+        auto& m = *engine.graph().mixes[i].strip;
+        // a recipe is how loud everyone is against each other, so it needs them all
+        if (! learned["mon"][juce::Identifier (m.id)].isObject() && ! everyone) continue;
+        for (auto& [id, to] : mixFor (m, src, true))
+        {
+            auto s = strip (id);
+            const String at = String (id) + "/send/" + String (i);
+            if (s == nullptr || letGo.contains (at)) continue;
+            const float now = s->send[i].get();
+            if (const auto f = followed.find (at); f == followed.end()) { followed[at] = now; guard.emplace_back (at, now); }
+            else if (std::abs (f->second - now) > 0.05f) { letGo.add (at); continue; }       // a hand on it, here, on a phone or by Claude
+            const float gap = to - now;
+            if (std::abs (gap) < (arrived.contains (at) ? Soundcheck::driftDb : 0.05f)) { arrived.addIfNotAlreadyThere (at); continue; }
+            arrived.removeString (at);
+            there = false; moved = true;
+            float next = now + juce::jlimit (-Soundcheck::slowDbSecs, Soundcheck::slowDbSecs, gap), secs = 1;
+            if (to <= -60) { next = offDb; secs = 4; arrived.add (at); }
+            else if (gap > 20) { next = to - 6; secs = 4; }                                   // coming in from off: most of the way, then slowly
+            s->send[i].set (next, secs);
+            followed[at] = next;
+            mixInfo (m).built = true;
+        }
+    }
+    if (moved) { guardLeft = 12; dirty = true; if (++followTicks % 4 == 0) ++rev; }
+    else if (there) ++rev;
+    return there;
 }
 
 //================================================================ phones

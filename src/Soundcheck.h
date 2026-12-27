@@ -18,7 +18,7 @@ public:
         std::string id, name;
         char kind = 'o';                    // v g b d o
         float fader = 0;                    // where it started
-        bool skipped = false, byHand = false, checked = false, hiss = false;
+        bool skipped = false, byHand = false, checked = false, hiss = false, full = false;     // full: on the fly, heard for long enough to be sure of it
         std::optional<float> level, set;    // before the fader; and what it was set from
         double heard = 0;
         float offset = 0, goal = 0, missing = 0, top = -99;
@@ -29,7 +29,7 @@ public:
         bool vocal() const { return kind == 'v'; }
         bool down() const { return fader <= downDb; }
         bool done() const { return skipped || byHand || (set && std::abs (goal - offset) < 0.05f); }
-        void forget() { level.reset(); set.reset(); heard = 0; byHand = checked = false; missing = 0; goal = offset; top = -99; frames.clear(); }
+        void forget() { level.reset(); set.reset(); heard = 0; byHand = checked = full = false; missing = 0; goal = offset; top = -99; frames.clear(); }
     };
     struct Move { std::string id; float to; bool now; };         // now: straight away, not a glide
     struct Prompt { std::string over, big, under; char kind; };  // kind: a part's, a everyone, k ok, x bad
@@ -44,9 +44,14 @@ public:
     void stop (const std::string& why) { state = stopped; reason = why; }
     std::vector<Move> feedback (const std::string& id);          // that part is howling: stops, and every fader that was turned up goes back
 
-    // The monitor mixes are built by whoever owns the sends, once this says so.
-    bool monitorsDue() const { return state == running && monitors && ! built && monitorTurn(); }
+    // The monitor mixes are set by whoever owns the sends. Step by step: built in one go, once this says so.
+    // On the fly: a small move each second while the band plays, then saying whether they've all got there.
+    bool monitorsDue() const { return state == running && monitors && (steps_ ? ! built && monitorTurn() : t - followedAt >= 1); }
     void monitorsBuilt() { built = true; builtAt = t; }
+    void monitorsFollowed (bool there) { followedAt = t; monitorsThere = there; }
+    std::optional<float> knownLevel (const std::string& id) const { auto* p = find (id); return p && known (*p) ? p->level : std::nullopt; }
+    bool everyoneKnown() const { for (auto& p : parts) if (! p.skipped && ! p.down() && ! known (p)) return false; return true; }
+    static constexpr float slowDbSecs = 0.3f, driftDb = 1;       // on the fly: how slowly things move, and how far out they may be once they're there
 
     Prompt prompt() const;
     std::vector<Card> cards() const;
@@ -67,7 +72,12 @@ private:
     Part* find (const std::string& id) { for (auto& p : parts) if (p.id == id) return &p; return nullptr; }
     const Part* find (const std::string& id) const { for (auto& p : parts) if (p.id == id) return &p; return nullptr; }
     std::vector<Part*> focus (double& secs);
-    void measure (Part&, double secs);
+    void measure (Part&, double secs, double longer = 0);
+    void follow();
+    void unsettle() { steadyAt = -1; }
+    static constexpr double firstSecs = 8, trackSecs = 60, steadySecs = 10;
+    bool known (const Part& p) const { return p.level && (p.set || p.heard >= firstSecs); }
+    bool sure (const Part& p) const { return p.full || p.skipped || p.byHand; }
     void setLine (const std::vector<Part*>&);
     void aim (const std::vector<Part*>&);
     void think();
@@ -79,7 +89,8 @@ private:
     std::function<float (const std::string&)> target;
     bool steps_, monitors, built = false;
     std::optional<float> line;
-    double t = 0, dt = 0, thought = -9, builtAt = 0;
+    double t = 0, dt = 0, thought = -9, builtAt = 0, followedAt = 0, steadyAt = -1;
+    bool monitorsThere = false;
     bool started = false;
     int step = 0, ticks = 0;
 };

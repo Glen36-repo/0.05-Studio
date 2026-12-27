@@ -3,6 +3,7 @@
 ## 0.9.0
 **Learn keeps the monitors, and you can see and change what it learned** (Glen, 27/12/2026).
 - **Learn saves every monitor mix too**: how much of each part goes to it, and how loud that part was. A soundcheck then puts each monitor back to that, allowing for who's louder or quieter on the day. It turns a part up 6 dB over what was learned at most. A monitor with nothing learned is still built from its Auto recipe, and START says which is which.
+- **On the fly corrects the mix while you play** (Glen, 27/12/2026: "slowly correct the mix as we play"). Faders and monitors start moving once it has heard 8 seconds of a part, 0.3 dB a second, and it keeps listening and correcting. A quiet verse doesn't turn anyone up. It locks once it has heard 20 seconds of everyone and nothing has needed changing for 10. A monitor send you move by hand is let go. Before, each fader waited 20 seconds and the monitors came last. Step by step hasn't changed.
 - **What it learned**, on Soundcheck, in place of Targets: the PA, and each monitor. Change any of it with the buttons. What was learned stays beside it, so you can go back. Nothing moves until the next soundcheck. Each scene keeps its own, and Undo works.
 - Forget one, and that monitor goes back to its recipe. Build this mix, on Monitors, still builds from the recipe. Back to Auto on a phone gives what a soundcheck would.
 - Claude can read what was learned and touch it up.

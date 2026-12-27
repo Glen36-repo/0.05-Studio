@@ -46,7 +46,7 @@ struct Band
             std::vector<float> l, pk;
             for (auto& n : names) { l.push_back (level (n)); pk.push_back (peak.count (n) ? peak[n] : l.back() + 6); }
             for (auto& m : sc->frame (t, l, pk)) { ++moves; if (! m.now) biggest = std::max (biggest, std::abs (m.to - faders[m.id])); faders[m.id] = m.to; }
-            if (sc->monitorsDue()) sc->monitorsBuilt();
+            if (sc->monitorsDue()) { if (sc->byStep()) sc->monitorsBuilt(); else sc->monitorsFollowed (true); }
         }
     }
     std::map<string, float> error()
@@ -102,6 +102,11 @@ int main()
       for (int i = 0; i < 30; ++i) { howl1.push_back (-18 + rnd (-0.1f, 0.1f)); sung.push_back (-18 + rnd (-1.5f, 1.5f)); pad.push_back (-20 + rnd (-0.1f, 0.1f)); kick.push_back (-10 - 16 * (float) std::fmod (i * 0.1, 1.0)); }
       CHECK (howl (howl1, 20)); CHECK (! howl (sung, 20)); CHECK (! howl (pad, 20)); CHECK (! howl (kick, 20)); CHECK (! howl (quiet, 20)); CHECK (! howl ({}, 20));
       Vals low = quiet; for (int i = 0; i < 30; ++i) low.push_back (-33.0f); CHECK (! howl (low, 20)); }
+    // on the fly it corrects slowly while they play
+    { Band b; b.faders["gtr"] = -12; b.faders["bass"] = -15; b.go(); b.play (12); CHECK (b.moves > 0); CHECK (b.sc->state == Soundcheck::running); CHECK (std::abs (b.faders["gtr"] + 12) < 1.6f);
+      b.play (20); const float was = b.faders["gtr2"]; b.lev["gtr2"] += 4; b.play (110); CHECK (b.sc->state == Soundcheck::locked); CHECK (b.faders["gtr2"] < was - 2); CHECK (std::abs (b.error()["gtr2"]) < 1.7f); }
+    // and a quiet verse turns nobody up
+    { Band b; b.on.erase ("chris"); b.go(); b.play (70); const auto was = b.faders; b.lev["gtr"] -= 9; b.lev["stew"] -= 6; b.play (25); CHECK (b.sc->state == Soundcheck::running); for (auto& n : b.names) CHECK (b.faders[n] < was.at (n) + 1.6f); }
     // step by step
     { Band b; b.go (true, true); string seen; std::set<string> all = b.on;
       for (int i = 0; i < 300 && b.sc->state == Soundcheck::running; ++i) { auto s = b.sc->steps()[(size_t) b.sc->stepNow()]; if (seen.find (s.what + s.id) == string::npos) seen += s.what + s.id + " "; b.on = s.what == "inst" ? std::set<string> { s.id } : s.what == "band" ? std::set<string> { "gtr", "gtr2", "bass", "drums" } : all; b.play (1); }
