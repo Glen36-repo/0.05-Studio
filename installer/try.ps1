@@ -32,6 +32,7 @@ function Hidden {
 }
 $hidden = (Hidden), (Hidden)
 $p = Start-Process $Setup -ArgumentList "/SILENT", "/NORESTART", "/LOG=$env:TEMP\studio-again.log" -PassThru
+$null = $p.Handle      # or its exit code is lost
 if (-not $p.WaitForExit(120000)) { Get-Content "$env:TEMP\studio-again.log" -Tail 20; throw "the installer got stuck on Claude's hidden copies" }
 if ($p.ExitCode -ne 0) { throw "installing again failed ($($p.ExitCode))" }
 if ($hidden | Where-Object { -not $_.HasExited }) { throw "a hidden copy is still running" }
