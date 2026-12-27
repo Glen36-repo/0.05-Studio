@@ -1,5 +1,8 @@
 # Changes
 
+## 0.8.2
+- The installer froze while Claude Desktop was open, saying the mixer was still on. Claude Desktop keeps hidden copies of it running, and Windows couldn't close them. The installer now ends those itself, and so does uninstalling. Restart Claude Desktop afterwards so it can reach the mixer again.
+
 ## 0.8.1
 **No key for updates, and the code is open** (Glen, 27/12/2026).
 - The code is public on GitHub, so updates need no key and Setup no longer asks for one. It looks once, 15 seconds after it opens, or when you press Look for updates. 0.8.0 can't update to this without a key, so install this one by hand.

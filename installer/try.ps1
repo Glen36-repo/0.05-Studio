@@ -21,6 +21,23 @@ foreach ($f in $claudes) {
 Get-Content "$env:TEMP\studio-setup.log" | Select-String "WebView2 is" | Select-Object -First 1
 Write-Host "Installed"
 
+# installing again with a hidden copy running, as Claude Desktop keeps
+function Hidden {
+  $i = New-Object System.Diagnostics.ProcessStartInfo $exe, "--mcp"
+  $i.UseShellExecute = $false; $i.RedirectStandardInput = $true; $i.RedirectStandardOutput = $true
+  $h = [System.Diagnostics.Process]::Start($i)
+  Start-Sleep 2
+  if ($h.HasExited) { throw "the hidden copy didn't stay open" }
+  $h
+}
+$hidden = (Hidden), (Hidden)
+$p = Start-Process $Setup -ArgumentList "/SILENT", "/NORESTART", "/LOG=$env:TEMP\studio-again.log" -PassThru
+if (-not $p.WaitForExit(120000)) { Get-Content "$env:TEMP\studio-again.log" -Tail 20; throw "the installer got stuck on Claude's hidden copies" }
+if ($p.ExitCode -ne 0) { throw "installing again failed ($($p.ExitCode))" }
+if ($hidden | Where-Object { -not $_.HasExited }) { throw "a hidden copy is still running" }
+if (@(Select-String "Ending a copy" "$env:TEMP\studio-again.log").Count -ne 2) { Get-Content "$env:TEMP\studio-again.log"; throw "it wasn't the installer's own step that ended them" }
+Write-Host "Installed again over Claude's hidden copies"
+
 $run = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
 function Starts { (Get-ItemProperty $run -ErrorAction SilentlyContinue)."0.05 Studio Mix Live" }
 foreach ($to in "on", "off", "on") {
@@ -52,6 +69,7 @@ if (-not $bg.WaitForExit(15000)) { throw "it didn't close" }
 if (-not (Test-Path (Join-Path $data "session.json"))) { throw "it didn't save on closing" }
 Write-Host "Window opened with the screen in it, closed and saved"
 
+$hidden = Hidden
 $p = Start-Process (Join-Path $app "unins000.exe") -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
 Start-Sleep 3
 if (Test-Path $exe) { throw "uninstall left the program behind" }

@@ -71,11 +71,44 @@ begin
   Result := True;
 end;
 
+{ Claude Desktop keeps copies of the program running with --mcp. They have no window, so Windows can't ask them to close,
+  and Setup freezes trying. They hold nothing worth saving, so they're ended. The mixer itself is never ended here. }
+procedure EndClaudesCopies();
+var
+  Found, One: Variant;
+  I: Integer;
+  Line, Path: String;
+begin
+  try
+    Found := CreateOleObject('WbemScripting.SWbemLocator').ConnectServer('.', 'root\cimv2').ExecQuery('SELECT * FROM Win32_Process WHERE Name = "0.05 Studio Mix Live.exe"');
+    for I := 0 to Found.Count - 1 do begin
+      One := Found.ItemIndex(I);
+      if VarIsNull(One.CommandLine) or VarIsNull(One.ExecutablePath) then
+        continue;
+      Line := One.CommandLine;
+      Path := One.ExecutablePath;
+      if (Pos('--mcp', Line) > 0) and (CompareText(Path, ExpandConstant('{app}\0.05 Studio Mix Live.exe')) = 0) then begin
+        Log('Ending a copy that Claude Desktop had running');
+        One.Terminate();
+      end;
+    end;
+  except
+    Log('Could not look for copies that Claude Desktop has running: ' + GetExceptionMessage);
+  end;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then
+    EndClaudesCopies();
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   I: Integer;
 begin
   Result := '';
+  EndClaudesCopies();
   if not Updating() then
     exit;
   for I := 1 to 60 do begin
