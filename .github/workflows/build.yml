@@ -4,7 +4,6 @@ on:
   workflow_dispatch:
   push:
     branches: ["**"]
-    tags: ["v*"]
     paths-ignore: ["**.md", "docs/**"]
 
 jobs:
@@ -12,7 +11,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 90
     permissions:
-      contents: write  # a v* tag publishes a release, once everything has passed
+      contents: write  # a new version on main is published as a release, once everything has passed
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -85,14 +84,14 @@ jobs:
         with:
           name: studio-mix-live-installer
           path: dist/0.05-Studio-Mix-Live-Setup-*.exe
-      - name: Publish the release
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Publish a new version
+        if: github.ref == 'refs/heads/main'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "${{ github.ref_name }}"
           $v = (Get-Content VERSION).Trim()
-          if ("v$v" -ne $tag) { throw "the tag is $tag but VERSION is $v" }
-          gh release create $tag "dist\0.05-Studio-Mix-Live-Setup-$v.exe" --title "0.05 Studio Mix Live $v" --notes "What's new: CHANGELOG.md. It isn't signed, so Windows may warn the first time: More info > Run anyway." --verify-tag
+          gh release view "v$v" *> $null
+          if ($LASTEXITCODE -eq 0) { Write-Host "v$v is already out"; exit 0 }
+          gh release create "v$v" "dist\0.05-Studio-Mix-Live-Setup-$v.exe" --target $env:GITHUB_SHA --title "0.05 Studio Mix Live $v" --notes "What's new: CHANGELOG.md. It isn't signed, so Windows may warn the first time: More info > Run anyway."
           if ($LASTEXITCODE -ne 0) { throw "the release wasn't made" }

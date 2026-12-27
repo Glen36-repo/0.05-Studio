@@ -41,7 +41,7 @@ Owner: Glen (bass, sound, lights). Plain, short Australian English on screen. Th
 - Instruments are averaged over 0.4 s before the soundcheck sees them, or drums never count as playing.
 
 ## Releases
-Set VERSION and CHANGELOG, push, and once that's green push a tag `v` + VERSION. The workflow tests it all again and publishes the release that the Update button finds.
+Set VERSION and CHANGELOG on a branch, and once that's green merge it into main with Glen's OK. The workflow tests it all again and, if that version isn't out yet, publishes the release that the Update button finds (Glen, 27/12/2026: "GitHub publishes them itself").
 
 ## Checks
 `ninja -C build && ./build/EngineTests_artefacts/Release/EngineTests && ./build/SoundcheckTests && python -m pytest -q tests`. `python tools/hammer.py` makes random changes for a couple of minutes. Windows-only tests need the pretend ASIO driver (see the workflow).
