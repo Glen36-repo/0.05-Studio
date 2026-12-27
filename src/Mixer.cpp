@@ -70,8 +70,8 @@ private:
 var Mixer::fail (const String& why) { return obj ({ { "ok", false }, { "error", why } }); }
 
 //================================================================ start and stop
-Mixer::Mixer (const File& f, bool p, const String& extra, bool h) : host (h), folder (f), pretend (p), plugins (f), card (std::make_unique<Card> (p, f, h)), scenes (emptyList()), chains (emptyList()),
-      tape (p || extra.isNotEmpty() ? f.getChildFile ("recordings") : File::getSpecialLocation (File::userMusicDirectory).getChildFile (startup::called (h))), targets (obj ({}))
+Mixer::Mixer (const File& f, bool p, const String& extra) : folder (f), pretend (p), plugins (f), card (std::make_unique<Card> (p, f, host)), scenes (emptyList()), chains (emptyList()),
+      tape (p || extra.isNotEmpty() ? f.getChildFile ("recordings") : File::getSpecialLocation (File::userMusicDirectory).getChildFile (app::name)), targets (obj ({})), learned (tidyLearned ({}))
 {
     engine.racks = host;
     if (host) tapeMain = false;                          // there isn't one
@@ -670,7 +670,7 @@ var Mixer::sessionVar()
         for (auto& i : m.mine) mine.add (i);
         put (info, n.strip->id, obj ({ { "me", m.recipe.me }, { "own", m.recipe.mine }, { "singers", m.recipe.singers }, { "guitars", m.recipe.guitars }, { "low", m.recipe.low }, { "mine", mine }, { "key", m.key }, { "built", m.built } }));
     }
-    return obj ({ { "version", 2 }, { "targets", targets }, { "ab", abs }, { "mixInfo", info }, { "nextId", nextId }, { "inputs", in }, { "fx", fx }, { "mixes", mix }, { "main", stripVar (g.main, true) }, { "groups", groups },
+    return obj ({ { "version", 2 }, { "targets", targets }, { "learned", learned }, { "ab", abs }, { "mixInfo", info }, { "nextId", nextId }, { "inputs", in }, { "fx", fx }, { "mixes", mix }, { "main", stripVar (g.main, true) }, { "groups", groups },
                   { "soloOut", engine.soloOut.load() }, { "bpm", engine.bpm.load() }, { "scenes", scenes }, { "sceneNow", sceneNow }, { "chains", chains }, { "card", cardWant }, { "claude", claudeMay },
                   { "taping", obj ({ { "folder", tape.where().getFullPathName() }, { "inputs", tapeInputs }, { "main", tapeMain } }) } });
 }
@@ -732,6 +732,7 @@ bool Mixer::load (const var& v)
         if (const String f = t["folder"]; File::isAbsolutePath (f)) tape.startIn (File (f));
     }
     if (v["targets"].isObject()) targets = v["targets"];
+    learned = tidyLearned (v["learned"]);
     if (auto* o = v["ab"].getDynamicObject()) for (auto& p : o->getProperties()) ab[p.name.toString()] = p.value;
     if (auto* o = v["mixInfo"].getDynamicObject())
         for (auto& p : o->getProperties())
@@ -786,7 +787,7 @@ var Mixer::state()
     return obj ({ { "rev", rev.load() }, { "version", APP_VERSION }, { "host", host }, { "pretend", pretend }, { "sound", soundIsOn() }, { "inputs", in }, { "fx", fx }, { "mixes", mix }, { "main", stripVar (g.main, false) },
                   { "groups", groups }, { "scenes", sc }, { "sceneNow", sceneNow }, { "chains", ch }, { "card", c }, { "plugins", plugins.progress() }, { "bpm", engine.bpm.load() },
                   { "soloOut", engine.soloOut.load() }, { "undo", undos.empty() ? var() : var (undos.back().label) }, { "note", note },
-                  { "check", check ? var (true) : var() }, { "finds", finds.clone() }, { "tape", tape.toVar() }, { "taping", obj ({ { "folder", tape.where().getFullPathName() }, { "inputs", tapeInputs }, { "main", tapeMain } }) }, { "phones", phonePort }, { "startsUp", startup::isOn (host) }, { "locked", locked }, { "claude", obj ({ { "may", claudeMay }, { "said", claudeSaid }, { "count", claudeCount } }) } });
+                  { "check", check ? var (true) : var() }, { "finds", finds.clone() }, { "learned", learned }, { "tape", tape.toVar() }, { "taping", obj ({ { "folder", tape.where().getFullPathName() }, { "inputs", tapeInputs }, { "main", tapeMain } }) }, { "phones", phonePort }, { "startsUp", startup::isOn() }, { "locked", locked }, { "claude", obj ({ { "may", claudeMay }, { "said", claudeSaid }, { "count", claudeCount } }) } });
 }
 
 var Mixer::meters()
@@ -886,14 +887,14 @@ Array<var> Mixer::sceneMoves (const var& sc, bool doIt)
         }
     }
     if (doIt && ! moves.isEmpty())
-        addUndo ("scene", [this, was, settings, from = sceneNow, targetsWas = targets.clone()]
+        addUndo ("scene", [this, was, settings, from = sceneNow, targetsWas = targets.clone(), learnedWas = learned]
         {
             float lo, hi;
             for (auto& [at, v] : was)
                 if (auto* p = param (at, lo, hi)) { p->set (v, 1.0f); if (at.contains ("/knob/")) knobsAt[at.upToFirstOccurrenceOf ("/", false, false)][(size_t) at.getLastCharacters (1).getIntValue()] = v; }
             for (auto& [id, m] : settings) { Node* n = nullptr; if (auto s = slot (id, &n)) putState (s, *n->strip, m); }
             sceneNow = from;
-            targets = targetsWas;
+            targets = targetsWas; learned = learnedWas;
         });
     return moves;
 }
@@ -1158,13 +1159,13 @@ var Mixer::act (const var& w)
     {
         const juce::ScopedLock l (lock);
         const auto now = juce::Time::getCurrentTime().formatted ("%d/%m/%Y");
-        if (auto* s = scene (id)) { put (*s, "values", capture()); put (*s, "when", now); put (*s, "targets", targets.clone()); sceneNow = id; return done(); }
+        if (auto* s = scene (id)) { put (*s, "values", capture()); put (*s, "when", now); put (*s, "targets", targets.clone()); put (*s, "learned", learned); sceneNow = id; return done(); }
         if (name().isEmpty()) return fail ("Give it a name");
         auto ticks = obj ({});
         for (auto* n : const_cast<Graph&> (engine.graph()).all())
             if (n->strip->kind != Strip::mix) { const bool m = n->strip->kind == Strip::main; put (ticks, n->strip->id, obj ({ { "fader", ! m }, { "mute", ! m }, { "pan", ! m }, { "plugins", host && ! m }, { "monitors", false } })); }
         const auto fresh = newId ("s");
-        scenes.getArray()->add (obj ({ { "id", fresh }, { "name", name() }, { "when", now }, { "glide", 4.0 }, { "ticks", ticks }, { "values", capture() }, { "targets", targets.clone() } }));
+        scenes.getArray()->add (obj ({ { "id", fresh }, { "name", name() }, { "when", now }, { "glide", 4.0 }, { "ticks", ticks }, { "values", capture() }, { "targets", targets.clone() }, { "learned", learned } }));
         sceneNow = fresh;
         done();
         return obj ({ { "ok", true }, { "id", fresh } });
@@ -1175,7 +1176,7 @@ var Mixer::act (const var& w)
         auto* s = scene (id);
         if (s == nullptr) return fail ("That scene's gone");
         if (what == "previewScene") return obj ({ { "ok", true }, { "moves", sceneMoves (*s, false) } });
-        if (what == "goScene") { endSoundcheck ("The scene changed"); const auto m = sceneMoves (*s, true); if ((*s)["targets"].isObject()) targets = (*s)["targets"].clone(); sceneNow = id; done(); return obj ({ { "ok", true }, { "moves", m } }); }
+        if (what == "goScene") { endSoundcheck ("The scene changed"); const auto m = sceneMoves (*s, true); if ((*s)["targets"].isObject()) { targets = (*s)["targets"].clone(); learned = tidyLearned ((*s)["learned"]); } sceneNow = id; done(); return obj ({ { "ok", true }, { "moves", m } }); }
         if (what == "deleteScene")
         {
             const auto was = scenes.clone();
@@ -1202,7 +1203,7 @@ var Mixer::act (const var& w)
     if (what == "startUp")
     {
         if (pretend) return fail ("The pretend mixer doesn't start with Windows");
-        if (! startup::set ((bool) w["on"], host)) return fail ("Windows wouldn't change that");
+        if (! startup::set ((bool) w["on"])) return fail ("Windows wouldn't change that");
         ++rev;
         return good();
     }

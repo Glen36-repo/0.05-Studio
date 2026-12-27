@@ -1,5 +1,6 @@
 #include "Update.h"
 #include "Json.h"
+#include "Which.h"
 #include <juce_cryptography/juce_cryptography.h>
 #include <atomic>
 #include <thread>
@@ -21,7 +22,7 @@ struct Update::State
 {
     File folder;
     Hooks hooks;                                         // emptied when the program closes
-    String from = repo + "releases?per_page=10", mayAsk = repo;      // where to look
+    String from = repo + "releases?per_page=50", mayAsk = repo;      // where to look
     bool on = false;
     std::atomic<bool> stop { false };
     std::atomic<int> state { 0 };                        // 0 nothing, 1 downloading, 2 installing
@@ -58,7 +59,7 @@ int Update::State::get (String at, const char* kind, juce::OutputStream& to, juc
         wchar_t host[256] {}, path[4096] {};
         u.lpszHostName = host; u.dwHostNameLength = 255; u.lpszUrlPath = path; u.dwUrlPathLength = 4095;
         if (! WinHttpCrackUrl (at.toWideCharPointer(), 0, 0, &u)) return 0;
-        const Handle session { WinHttpOpen (L"0.05-Studio-Mix-Live", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0) };
+        const Handle session { WinHttpOpen (L"0.05", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0) };
         if (session.h == nullptr) return 0;
         WinHttpSetTimeouts (session.h, 8000, 8000, 8000, 30000);
         const Handle link { WinHttpConnect (session.h, host, u.nPort, 0) };
@@ -121,7 +122,7 @@ String Update::State::look()
     const int code = get (from, "application/vnd.github+json", o, 8 << 20);
     if (code == 0) return "Couldn't reach GitHub. No internet?";
     if (code == 403 || code == 429) return "GitHub has been asked too often from here. Try again in an hour";
-    if (code == 404) return "GitHub can't find Studio Mix Live's page. Try again later";
+    if (code == 404) return "GitHub can't find this program's page. Try again later";
     if (code != 200) return "GitHub answered " + String (code) + ". Try again later";
     const auto all = juce::JSON::parse (o.toUTF8());
     if (! all.isArray()) return "GitHub's answer didn't make sense. Try again later";
@@ -131,9 +132,11 @@ String Update::State::look()
     for (auto& r : *all.getArray())
     {
         if ((bool) r["draft"] || (bool) r["prerelease"] || ! r["assets"].isArray()) continue;
-        const auto v = r["tag_name"].toString().trimCharactersAtStart ("v");
+        const auto tag = r["tag_name"].toString();
+        if (! tag.startsWith (app::tag)) continue;       // the other program's
+        const auto v = tag.substring (String (app::tag).length());
         for (auto& a : *r["assets"].getArray())
-            if (v.isNotEmpty() && v.containsOnly ("0123456789.") && a["name"].toString() == "0.05-Studio-Mix-Live-Setup-" + v + ".exe")
+            if (v.isNotEmpty() && v.containsOnly ("0123456789.") && a["name"].toString() == app::setup + v + ".exe")
             {
                 if (newer (v, APP_VERSION)) { version = v; name = a["name"]; url = a["url"]; digest = a["digest"]; }
                 return {};                               // they're newest first
@@ -163,18 +166,16 @@ String Update::State::download (const File& to)
 String Update::State::handOver (const File& setup)
 {
    #if JUCE_WINDOWS
+    const String closingName = String (app::handOver) + "Closing", updateName = String (app::handOver) + "Update";
     static HANDLE held = nullptr;                        // never closed: Windows drops it when the program has really gone
-    if (held == nullptr) held = CreateMutexW (nullptr, FALSE, L"0.05StudioMixClosing");
+    if (held == nullptr) held = CreateMutexW (nullptr, FALSE, closingName.toWideCharPointer());
     const auto com = CoInitializeEx (nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     const String path = setup.getFullPathName();
     SHELLEXECUTEINFOW x {};
     x.cbSize = sizeof (x);
     x.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
     x.lpFile = path.toWideCharPointer();
-    bool host = false;
-    { const juce::ScopedLock l (lock); host = hooks.host; }
-    x.lpParameters = host ? L"/SILENT /SUPPRESSMSGBOXES /NORESTART /FORCECLOSEAPPLICATIONS /NORESTARTAPPLICATIONS /UPDATE=1 /HOST=1"
-                          : L"/SILENT /SUPPRESSMSGBOXES /NORESTART /FORCECLOSEAPPLICATIONS /NORESTARTAPPLICATIONS /UPDATE=1";
+    x.lpParameters = L"/SILENT /SUPPRESSMSGBOXES /NORESTART /FORCECLOSEAPPLICATIONS /NORESTARTAPPLICATIONS /UPDATE=1";
     x.nShow = SW_SHOWNORMAL;
     const bool began = ShellExecuteExW (&x) != FALSE && x.hProcess != nullptr;
     const auto why = GetLastError();
@@ -184,7 +185,7 @@ String Update::State::handOver (const File& setup)
     bool started = false;
     for (int i = 0; i < 600 && ! started && WaitForSingleObject (x.hProcess, 250) == WAIT_TIMEOUT; ++i)
     {
-        const auto m = OpenMutexW (SYNCHRONIZE, FALSE, L"0.05StudioMixUpdate");
+        const auto m = OpenMutexW (SYNCHRONIZE, FALSE, updateName.toWideCharPointer());
         started = m != nullptr || GetLastError() == ERROR_ACCESS_DENIED;     // there, but an administrator's
         if (m != nullptr) CloseHandle (m);
     }

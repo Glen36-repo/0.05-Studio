@@ -5,6 +5,7 @@
 #include "Plugins.h"
 #include "Soundcheck.h"
 #include "Tape.h"
+#include "Which.h"
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <array>
@@ -13,10 +14,10 @@
 class Mixer : private juce::AudioIODeviceCallback, private juce::Timer, private juce::ChangeListener
 {
 public:
-    Mixer (const juce::File& folder, bool pretend, const juce::String& extraPlugins = {}, bool host = false);
+    Mixer (const juce::File& folder, bool pretend, const juce::String& extraPlugins = {});
     ~Mixer() override;
 
-    const bool host;                                     // the Plugin Host: a rack for each vocal, back to the desk by itself, and no mix
+    const bool host = app::host;                                // the Plugin Host: a rack for each vocal, back to the desk by itself, and no mix
     juce::var state();
     juce::var meters();
     juce::var pluginList() const { return plugins.toVar(); }
@@ -85,11 +86,17 @@ private:
     void takeFrames();
     float targetOf (const juce::String& id);
     void keepTargets();                                  // in the scene that's in use
+    void undoTargets (const juce::String& label, const juce::String& key = {});     // the targets and what was learned, as they are now
+    static juce::var tidyLearned (const juce::var&);     // from a file: only what makes sense
+    void learnMonitors (juce::StringArray& names);
+    std::vector<Source> sources (bool fromCheck, double secs);
+    std::vector<std::pair<std::string, float>> mixFor (const Strip& mix, std::vector<Source>, bool asLearned);
+    bool followMonitors();                               // on the fly: one small move towards what each monitor should be. true once they're all there
     Balance balance (double secs);
     juce::var startSoundcheck (const juce::var&);
     void endSoundcheck (const juce::String& why = {});
     juce::var soundcheckVar();
-    juce::String buildMixes (const juce::StringArray& ids, bool undoable);
+    juce::String buildMixes (const juce::StringArray& ids, bool undoable, bool asLearned);
     void applyKnobs();
     juce::var knobsVar (const Strip&);
     juce::var actAuto (const juce::var&);                // void if it isn't one of these
@@ -143,8 +150,15 @@ private:
     std::map<juce::String, std::array<float, 8>> knobsAt;
     std::atomic<bool> knobsWaiting { false }, turning { false };
     juce::var targets, finds, offTarget;
+    // What Learn found, never changed in place. was: the targets as learned, before any touching up.
+    // mon: by mix, sends: by channel, { send, was (the same before touching up), level (what the channel was putting out, in dB) }.
+    juce::var learned;
     std::vector<std::pair<juce::String, float>> guard;   // where the monitor sends were, in case turning them up starts feedback
     double guardLeft = 0;
+    // the soundcheck's own moves of monitor sends: where it left each, which have got there, and which somebody else has moved since
+    std::map<juce::String, float> followed;
+    juce::StringArray arrived, letGo;
+    int followTicks = 0;
     std::map<int, double> fullFor;
     int phonePort = 0;
     std::atomic<bool> leaving { false };

@@ -1,16 +1,12 @@
 # Changes
 
-## 0.11.0
-**The Plugin Host, for gigs** (Glen, 27/12/2026: "I want our version of SuperRack").
-- The same program with its own icon, window, settings and screen. Each vocal comes off the StudioLive 24R by USB, goes through its plugins, and goes back on its own spare channel. The desk still does all the mixing.
-- It starts with Stew, Chris and Jamie from 1, 2 and 3, back on 26, 27 and 28. Change them in Setup, which also lists what to set on the desk. Two racks can't go back on the same channel.
-- DRY on a rack, or ALL DRY at the bottom, sends the vocal back without its plugins. A plugin that crashes or makes bad sound is switched off, and the dry vocal carries on.
-- Plugins, chains, splits, big knobs, A and B, scenes, recording the vocals and playing them back all work as they do in the mixer.
-- Not in it: Claude, phones, soundcheck, and Auto Mix Live putting the dry vocals back in Main if the PC dies.
-- Updating from either one updates both, so close the other first.
-- Not tried on the real desk.
-
-Also fixed: the hidden copy that opens the mixer again after a crash could stay running after the mixer closed, if Windows had asked it to close first. That could stop an update or an uninstall from finishing.
+## 0.9.0
+**Learn keeps the monitors, and you can see and change what it learned** (Glen, 27/12/2026).
+- **Learn saves every monitor mix too**: how much of each part goes to it, and how loud that part was. A soundcheck then puts each monitor back to that, allowing for who's louder or quieter on the day. It turns a part up 6 dB over what was learned at most. A monitor with nothing learned is still built from its Auto recipe, and START says which is which.
+- **On the fly corrects the mix while you play** (Glen, 27/12/2026: "slowly correct the mix as we play"). Faders and monitors start moving once it has heard 8 seconds of a part, 0.3 dB a second, and it keeps listening and correcting. A quiet verse doesn't turn anyone up. It locks once it has heard 20 seconds of everyone and nothing has needed changing for 10. If someone is always up and down it gives that 45 seconds, then locks. A monitor send you move by hand is let go. Before, each fader waited 20 seconds and the monitors came last. Step by step hasn't changed.
+- **What it learned**, on Soundcheck, in place of Targets: the PA, and each monitor. Change any of it with the buttons. What was learned stays beside it, so you can go back. Nothing moves until the next soundcheck. Each scene keeps its own, and Undo works.
+- Forget one, and that monitor goes back to its recipe. Build this mix, on Monitors, still builds from the recipe. Back to Auto on a phone gives what a soundcheck would.
+- Claude can read what was learned and touch it up.
 
 ## 0.8.3
 - The load at the top is a steady average over about 2 seconds. It used to jump to the slowest moment and fall away within a tenth of a second. Setup shows the slowest moment of the last 5 to 10 seconds with the dropouts, and Claude can read it too.

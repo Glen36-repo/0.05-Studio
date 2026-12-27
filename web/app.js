@@ -11,7 +11,7 @@ const SCREENS = ['Mix', 'Rack', 'Monitors', 'Soundcheck', 'Scenes', 'Recordings'
 const HOST = { Mix: 'Racks', Rack: 'Plugins', Scenes: 'Scenes', Recordings: 'Recordings', Setup: 'Setup' };       // the Plugin Host's screens: the same ones, less the mixing
 
 let S = null, M = null, plugins = null;
-let view = 'Mix', layer = 'All', rack = null, mix = 0, sceneId = null, moves = null, locked = false, message = '', live = true, held = false, byStep = false, withMonitors = true, qr = null;
+let view = 'Mix', layer = 'All', rack = null, mix = 0, sceneId = null, moves = null, locked = false, message = '', live = true, held = false, byStep = false, withMonitors = true, learnTab = '', qr = null;
 
 //---------------------------------------------------------------- talking to the mixer
 const HEAD = { 'Content-Type': 'application/json', 'X-Studio': '1' };
@@ -277,7 +277,7 @@ const inName = (s) => s.in < 0 ? 'not set' : s.stereo ? `${s.in + 1} and ${s.in 
 
 //---------------------------------------------------------------- Monitors
 const RECIPE = { me: 'Me, over the band', mine: 'My instrument', singers: 'Other singers', guitars: 'Guitars', low: 'Drums and bass' };
-const stepper = (name, v, attr) => `<div class="stepper"><span>${esc(name)}</span><button ${attr} data-by="-1" aria-label="Less ${esc(name)}">\u2212</button><b>${signed(v)}</b><button ${attr} data-by="1" aria-label="More ${esc(name)}">+</button></div>`;
+const stepper = (name, v, attr, text = signed(v), who = name) => `<div class="stepper"><span>${esc(name)}</span><button ${attr} data-by="-1" aria-label="Less ${esc(who)}">\u2212</button><b>${text}</b><button ${attr} data-by="1" aria-label="More ${esc(who)}">+</button></div>`;
 const drawMonitors = () => {
   mix = Math.min(mix, S.mixes.length - 1);
   if (mix < 0) return '<div class="panel">No monitor mixes yet. Add one in Setup.</div>';
@@ -285,7 +285,7 @@ const drawMonitors = () => {
   return `<div class="tabs">${S.mixes.map((x, i) => `<button data-mix="${i}" aria-pressed="${i === mix}"><b>${esc(x.name)}</b><small>${x.out < 0 ? 'No output' : 'Output ' + (x.out + 1)}${x.mute ? ', muted' : ''}</small></button>`).join('')}<button data-do="phones" style="flex:none;width:130px;text-align:center" class="${S.phones ? 'on' : ''}">Phones<small>${S.phones ? 'On' : 'Off'}</small></button></div>
   <div class="row grow" style="align-items:stretch;gap:12px;min-height:0"><section class="panel grow col"><div class="row"><h2>What ${esc(m.name)} hears</h2><span class="soft">These only change this mix. Mutes are shared with the PA. Tap MINE on what\u2019s ${esc(m.name)}\u2019s own.</span></div>
     <div class="strips">${sources().map((s) => `<div class="strip ${cls(s)}"><button class="name" data-rack="${s.id}">${esc(s.name)}</button>${fader(`${s.id}/send/${mix}`, s.sends[mix], `${s.name} in ${m.name}'s mix`, meter(s.id, 2))}${reading(`${s.id}/send/${mix}`, s.sends[mix], s.name)}${s.part === 'f' ? '<div class="chip" style="min-height:40px">&nbsp;</div>' : `<button class="minebtn" data-mine="${s.id}" aria-pressed="${m.mine.includes(s.id)}">MINE</button>`}</div>`).join('')}</div></section>
-  <aside class="col scroll" style="width:330px;flex:none"><section class="panel grow col" style="gap:8px"><h2>Auto recipe</h2><span class="soft">How loud each is against the others. AUTO builds this at soundcheck, then leaves it alone.</span>
+  <aside class="col scroll" style="width:330px;flex:none"><section class="panel grow col" style="gap:8px"><h2>Auto recipe</h2><span class="soft">How loud each is against the others. AUTO builds this at soundcheck, unless Learn has saved a mix for this speaker.</span>
       ${Object.entries(RECIPE).map(([k, t]) => stepper(t, m.recipe[k], `data-recipe="${k}"`)).join('')}
       <div class="row" style="margin-top:auto"><button class="go grow" data-do="buildMix">Build this mix</button><button data-do="buildAll">Build all</button></div></section>
     <section class="panel col o" style="gap:4px"><div class="row"><h2>Speaker</h2><span class="end soft" data-lim="${m.id}"></span></div>${slide(m.id + '/fader', m.fader, 'Level', 'o')}${range(m.id + '/ceiling', m.ceiling, 'Loudest', -30, -1)}
@@ -297,9 +297,30 @@ const drawMonitors = () => {
 const kindCls = (k) => 'vgbdo'.includes(k) ? k : k === 'x' ? 'wrong' : k === 'k' ? 'k' : 'm';
 const STEP = { band: 'Band together', mon: 'Monitor mixes', lock: 'Lock' };
 const checkOn = () => M?.check && M.check.state === 'running';
-const checkSteps = (c) => c.byStep ? `<ol class="steps">${c.steps.map((x, i) => `<li class="${x.state}"><button data-goto="${i}" ${c.state === 'running' ? '' : 'disabled'}><span>${i + 1}</span>${esc(x.id ? byId(x.id)?.name : STEP[x.what])}<small>${x.state === 'done' ? 'Done' : ''}</small></button></li>`).join('')}</ol>` : '<p class="soft" style="line-height:1.6">Play anything, all together or in bits. It listens until it has heard 20 seconds of everyone, then sets the faders.</p>';
+const checkSteps = (c) => c.byStep ? `<ol class="steps">${c.steps.map((x, i) => `<li class="${x.state}"><button data-goto="${i}" ${c.state === 'running' ? '' : 'disabled'}><span>${i + 1}</span>${esc(x.id ? byId(x.id)?.name : STEP[x.what])}<small>${x.state === 'done' ? 'Done' : ''}</small></button></li>`).join('')}</ol>` : '<p class="soft" style="line-height:1.6">Play anything, all together or in bits. It slowly corrects the faders and monitors while you play, and locks once it has heard everyone and the mix has settled.</p>';
 const checkPrompt = (c) => `<span class="over">${esc(c.prompt.over)}</span><h2>${esc(c.prompt.big)}</h2><span class="under">${esc(c.prompt.under)}</span>`;
 const checkCards = (c) => c.cards.map((x) => { const s = byId(x.id); return s ? `<button class="cc ${cls(s)} ${x.state.replace(/ /g, '')}" data-card="${x.id}"><b>${esc(s.name)}</b><span class="lev2"><i style="width:${x.heard * 100}%"></i></span><span class="row"><small>${esc(x.note)}</small><b class="end">${db(x.fader)}</b></span></button>` : ''; }).join('');
+// What Learn saved: the PA's balance, and what each person had in their speaker. A soundcheck goes back to these.
+const learnedMix = (id) => S.learned.mon[id]?.sends;
+const sendText = (v) => v <= -60 ? 'Off' : signed(v);
+const goBack = (was, now, attr, name, text = signed) => was === undefined || Math.abs(was - now) < 0.05 ? '' : `<button class="small" ${attr} aria-label="Put ${esc(name)} back to what was learned">Learned ${text(was)}. Go back</button>`;
+const learnedRows = () => {
+  const m = S.mixes.find((x) => x.id === learnTab);
+  if (!m) return S.inputs.map((s) => `<div class="target ${cls(s)}"><b>${esc(s.name)}</b><span class="soft grow" data-off="${s.id}"></span>${goBack(S.learned.was[s.id], s.target, `data-unlearn="${s.id}"`, s.name)}${stepper('', s.target, `data-target="${s.id}"`, signed(s.target), s.name)}</div>`).join('');
+  const sends = learnedMix(m.id);
+  if (!sends) return `<p class="soft" style="line-height:1.6">Nothing learned for this speaker yet, so a soundcheck builds it from its Auto recipe. Get it how ${esc(m.name)} likes it, then press Learn while the band plays.</p>`;
+  return S.inputs.map((s) => { const x = sends[s.id]; return `<div class="target ${cls(s)}"><b>${esc(s.name)}</b>${x ? `<span class="grow"></span>${goBack(x.was, x.send, `data-unsend="${s.id}"`, s.name, sendText)}${stepper('', x.send, `data-lsend="${s.id}"`, sendText(x.send), s.name)}` : '<span class="soft grow">Not heard, so it\u2019s left where it is</span>'}</div>`; }).join('');
+};
+const learnedPanel = () => {
+  const m = S.mixes.find((x) => x.id === learnTab);
+  return `<section class="panel grow col" style="flex-grow:1.35"><div class="row"><div class="grow"><h2>What it learned${S.sceneNow ? ' for ' + esc(S.scenes.find((x) => x.id === S.sceneNow)?.name) : ''}</h2><span class="soft">${m ? `How much of each part ${esc(m.name)} gets, in dB. If someone\u2019s louder or quieter on the day, a soundcheck allows for it.` : 'How loud each part sits in the PA, in dB against the whole band without vocals.'} Changes here are used at the next soundcheck.</span></div><button data-do="learn">Learn this mix</button></div>
+    <div class="seg wrap">${[{ id: '', name: 'PA' }, ...S.mixes].map((x) => `<button data-learntab="${x.id}" aria-pressed="${m ? m.id === x.id : !x.id}">${esc(x.name)}</button>`).join('')}</div>
+    <div class="scroll grow">${learnedRows()}</div>${m && learnedMix(m.id) ? `<div class="row"><button class="small end" data-do="forgetMix" data-id="${m.id}">Forget this one and use the recipe</button></div>` : ''}</section>`;
+};
+const monitorPlan = () => {
+  const [a, b] = [S.mixes.filter((m) => learnedMix(m.id)), S.mixes.filter((m) => !learnedMix(m.id))].map((l) => l.map((m) => esc(m.name)).join(', '));
+  return !S.mixes.length ? '' : `<span class="soft">${[a && `As learned: ${a}.`, b && `From the Auto recipe: ${b}.`].filter(Boolean).join(' ')}</span>`;
+};
 const drawCheck = () => {
   const c = M?.check;
   if (S.check && c) {
@@ -311,12 +332,11 @@ const drawCheck = () => {
   const down = S.inputs.filter((s) => s.fader <= -60 && !s.mute && s.in >= 0).length, f = S.finds;
   return `<section class="panel col" style="width:360px;flex:none"><h2>AUTO soundcheck</h2><span class="soft">Listens to each part after its plugins and sets the faders to their targets. Then it locks, and nothing moves by itself.</span>
     <div class="seg wide"><button data-pickmode="0" aria-pressed="${!byStep}">On the fly</button><button data-pickmode="1" aria-pressed="${byStep}">Step by step</button></div>
-    <span class="soft">${byStep ? 'Calls people up one at a time: instruments, the band together, then each singer.' : 'The band mucks around for about 5 minutes, in any order.'}</span>
-    <div class="row"><span class="grow">Build the monitor mixes too</span><button class="switch" role="switch" aria-checked="${withMonitors}" aria-label="Build the monitor mixes too" data-do="withMonitors"></button></div>
+    <span class="soft">${byStep ? 'Calls people up one at a time: instruments, the band together, then each singer.' : 'The band mucks around, in any order. It slowly corrects the mix as you play, then locks once it settles.'}</span>
+    <div class="row"><span class="grow">Set the monitor mixes too</span><button class="switch" role="switch" aria-checked="${withMonitors}" aria-label="Set the monitor mixes too" data-do="withMonitors"></button></div>${withMonitors ? monitorPlan() : ''}
     ${down ? `<div class="amber">${down} fader${down > 1 ? 's are' : ' is'} all the way down, so there\u2019s nothing to start from.</div><button data-do="bringUp">Bring ${down > 1 ? 'them' : 'it'} up to \u221212</button>` : ''}
     <button class="go" style="min-height:64px;font-size:20px;margin-top:auto" data-do="startCheck">START</button></section>
-  <section class="panel grow col"><div class="row"><div class="grow"><h2>Targets${S.sceneNow ? ' for ' + esc(S.scenes.find((x) => x.id === S.sceneNow)?.name) : ''}</h2><span class="soft">dB against the whole band without vocals. Learn sets them from a mix you like.</span></div><button data-do="learn">Learn this mix</button></div>
-    <div class="scroll grow">${S.inputs.map((s) => `<div class="target ${cls(s)}"><b>${esc(s.name)}</b><span class="soft grow" data-off="${s.id}"></span>${stepper('', s.target, `data-target="${s.id}"`)}</div>`).join('')}</div></section>
+  ${learnedPanel()}
   <section class="panel grow col"><div class="row"><div class="grow"><h2>Analyse</h2><span class="soft">What the levels say that ears might miss.</span></div><button data-do="analyse">Analyse</button></div>
     <div class="scroll grow">${!f ? '<span class="soft">Uses the last 5 minutes of playing.</span>' : f.list.length ? f.list.map((x) => `<div class="find"><b>${esc(x.title)}</b><span class="soft">${esc(x.fix)}</span>${x.moves.length ? `<div class="row"><button class="small" data-fix="${esc(x.id)}">Fix</button><button class="small" data-keep="${esc(x.id)}">Keep</button></div>` : ''}</div>`).join('') : `<b class="ok">Nothing to fix.</b> <span class="soft">Heard ${f.seconds} seconds of playing.</span>`}</div></section>`;
 };
@@ -589,6 +609,10 @@ document.addEventListener('click', async (e) => {
   if (d.rack) { rack = d.rack; return show('Rack'); }
   if (d.recipe) { const m = S.mixes[mix]; return act('recipe', { id: m.id, key: d.recipe, to: m.recipe[d.recipe] + +d.by }); }
   if (d.target) return act('target', { id: d.target, to: Math.round((byId(d.target).target + d.by * 0.5) * 10) / 10 });
+  if (d.unlearn) return act('target', { id: d.unlearn, back: true });
+  if ('learntab' in d) { learnTab = d.learntab; return draw(); }
+  if (d.unsend) return act('learnedSend', { id: learnTab, strip: d.unsend, back: true });
+  if (d.lsend) { const v = learnedMix(learnTab)[d.lsend].send; return act('learnedSend', { id: learnTab, strip: d.lsend, to: v <= -60 ? (d.by > 0 ? -30 : -100) : Math.round((v + d.by * 0.5) * 10) / 10 }); }
   if (d.mine) return act('mine', { id: S.mixes[mix].id, strip: d.mine, on: b.getAttribute('aria-pressed') !== 'true' });
   if (d.freq) return act('split', { id: rack, on: true, freq: d.freq === '1' });
   if (d.editknob) return editKnob(+d.editknob);

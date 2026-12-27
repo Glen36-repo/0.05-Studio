@@ -1,5 +1,6 @@
 #include "Mcp.h"
 #include "Json.h"
+#include "Which.h"
 #include <httplib.h>
 #include <iostream>
 #if JUCE_WINDOWS
@@ -19,7 +20,7 @@ struct Tool { const char* name; const char* about; const char* takes; bool looks
 const Tool tools[] {
     { "get_mix", "The whole mix now: every channel, FX return and Main with fader (dB, -100 is off), pan (-1 left to 1 right), mute, FX sends, target, its plugins (with their ids) and the delay they add. Also groups, scenes, whether the sound is on, and whether changes are allowed.", "", true },
     { "get_levels", "Listens for a few seconds and gives the loudest each channel, monitor and Main got, in dBFS, how far each part sits from its target, how far each compressor turned the sound down (gain_reduction: the most and the average, only from plugins that report it), processor load (average, and the slowest block: over 100 is a dropout) and dropouts. The only way to know what's playing: you can't hear it.", R"~("seconds": {"type": "number", "description": "1 to 10. 3 if left out"})~", true },
-    { "get_monitors", "What each person hears in their own speaker: every send in dB, which channels are their own, and the Auto recipe.", "", true },
+    { "get_monitors", "What each person hears in their own speaker: every send in dB, which channels are their own, the Auto recipe, and what Learn saved. A soundcheck sets a monitor from what was learned, allowing for how loud each part is on the day, or from the recipe if nothing was.", "", true },
     { "get_plugin_settings", "One plugin's own settings: name, what it shows (like -3.0 dB) and the value from 0 to 1. Some plugins have hundreds, so search for the ones you need.", R"~("plugin*": {"type": "string", "description": "Its id from get_mix"}, "search": {"type": "string", "description": "Words in the setting's name, like: band 1"}, "from": {"type": "integer", "description": "Skip this many, to see more"})~", true },
     { "find_plugins", "Plugins installed on this PC that could be added.", R"~("search": {"type": "string", "description": "Words in the name, maker or kind"})~", true },
     { "preview_scene", "What switching to a scene would change, without changing it.", R"~("scene*": {"type": "string"})~", true },
@@ -55,7 +56,7 @@ const Tool tools[] {
       "card {name, type, rate, buffer} (turns the sound off), tone {out} (a quiet test tone, even with the sound off), tempo {bpm}, clearLate, "
       "saveScene (saves over the one in who), editScene {name, glide, ticks: [{strip, col: fader, mute, pan, plugins or monitors, on}]}, deleteScene, "
       "movePlugin {by}, openPlugin (its window, on the PC), retryPlugin, measure (its real delay), split {on, freq}, ab, setKnob {n: 0 to 7, name, targets: [{slot, index, lo, hi} or {fx, param, lo, hi}]}, copyChain {to}, loadChain {name}, saveChain {name}, deleteChain {name}, scan {again}, stopScan, "
-      "bringUp, learn, analyse, fix, keep, clearFinds, check {button, step} (a soundcheck button), closeCheck, play, stopPlay, seek {to: seconds}, deleteTake, phones {on}, newKey (a new phone key for a monitor), startUp {on} (open the mixer when Windows starts), taping {inputs, main, folder} (what record records, and the folder it goes in, as a whole path).",
+      "bringUp, learn (saves the balance and every monitor mix as they are, for soundchecks to go back to), learnedSend {strip: a channel, to, or back: true} (touch up what was learned for the monitor in who), forgetMix (forget what was learned for a monitor, so it uses the recipe), analyse, fix, keep, clearFinds, check {button, step} (a soundcheck button), closeCheck, play, stopPlay, seek {to: seconds}, deleteTake, phones {on}, newKey (a new phone key for a monitor), startUp {on} (open the mixer when Windows starts), taping {inputs, main, folder} (what record records, and the folder it goes in, as a whole path).",
       R"~("action*": {"type": "string"}, "who": {"type": "string", "description": "What it's done to: a channel, monitor or scene by name, or a plugin, recording or find by id"}, "monitor": {"type": "boolean", "description": "true when who is the monitor mix of that name, not the channel"}, "with": {"type": "object", "description": "What the action needs, as listed"})~", false },
 };
 

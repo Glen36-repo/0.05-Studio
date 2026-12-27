@@ -206,6 +206,19 @@ def test_scenes_targets_and_mistakes(app, claude):  # noqa: F811
     assert app.strip("ch6")["fader"] == -10
 
 
+def test_touches_up_what_was_learned(app, claude):  # noqa: F811
+    from test_mixer import UP
+    app.set(**UP, ch1__send__0=-8)
+    who = app.state()["mixes"][0]["name"]
+    assert claude.ok("get_monitors")[0]["learned_sends_db"] is None
+    assert app.wait(lambda: app.do("learn")["ok"], 40)
+    assert claude.ok("get_monitors")[0]["learned_sends_db"][app.strip("ch1")["name"]] == -8
+    claude.ok("do_action", action="learnedSend", who=who, **{"with": {"strip": app.strip("ch1")["name"], "to": -6}})
+    assert claude.ok("get_monitors")[0]["learned_sends_db"][app.strip("ch1")["name"]] == -6 and app.strip("ch1")["sends"][0] == -8
+    claude.ok("do_action", action="forgetMix", who=who)
+    assert claude.ok("get_monitors")[0]["learned_sends_db"] is None
+
+
 def test_says_so_when_the_mixer_isnt_open():
     c = Claude(8999)
     assert "isn't open" in c.no("get_mix")

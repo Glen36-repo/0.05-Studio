@@ -1,4 +1,5 @@
 """The screen itself, used the way Glen would. Needs playwright; skipped without it."""
+import os
 import time
 import pytest
 from test_mixer import app, scanned  # noqa: F401
@@ -104,6 +105,35 @@ def test_soundcheck_from_the_auto_button(app, page):  # noqa: F811
     page.wait_for_function("document.querySelector('#cprompt h2').textContent === 'LOCKED'")
     page.click("[data-do=closeCheck]")
     page.wait_for_selector("[data-do=learn]")
+
+
+def test_what_it_learned_can_be_seen_and_touched_up(app, page):  # noqa: F811
+    from test_mixer import UP
+    m = app.state()["mixes"][0]
+    app.set(**UP, ch1__send__0=-8, ch6__send__0=-14)
+    assert app.wait(lambda: app.do("learn")["ok"], 40)
+    page.click("[data-view=Soundcheck]")
+    page.wait_for_selector(f"text=As learned: {m['name']}.")
+    sends = lambda: app.state()["learned"]["mon"].get(m["id"], {}).get("sends", {})  # noqa: E731
+    page.click(f"[data-learntab={m['id']}]")
+    page.click("[data-lsend=ch6][data-by='1']")
+    assert app.wait(lambda: sends()["ch6"]["send"] == -13.5)
+    page.click("[data-unsend=ch6]")
+    assert app.wait(lambda: sends()["ch6"]["send"] == -14)
+    page.wait_for_selector("[data-unsend]", state="detached")
+    page.click("[data-lsend=ch3][data-by='1']")                     # one that was off starts well down
+    assert app.wait(lambda: sends()["ch3"]["send"] == -30)
+    if os.environ.get("SHOTS"):
+        page.wait_for_timeout(500)
+        page.screenshot(path=os.environ["SHOTS"] + "/studio-monitor.png")
+        page.click("[data-learntab='']")
+        page.click("[data-target=ch3][data-by='1']")
+        page.wait_for_selector("[data-unlearn=ch3]")
+        page.screenshot(path=os.environ["SHOTS"] + "/studio-pa.png")
+        page.click(f"[data-learntab={m['id']}]")
+    page.click("[data-do=forgetMix]")
+    assert app.wait(lambda: sends() == {})
+    page.wait_for_selector("text=Nothing learned for this speaker yet")
 
 
 def test_split_and_a_big_knob(app, page):  # noqa: F811

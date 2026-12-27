@@ -46,20 +46,9 @@ static var onMessageThread (std::function<var()> f)
 static bool worksWhenLocked (const String& what) { return juce::StringArray { "stop", "lock", "sound", "noted", "previewScene", "crash" }.contains (what); }
 static const char* const lockedText = "The mixer is locked. Unlock it at the top right";
 
-// Both programs are one file, so an update replaces both: the other one can't be left running, maybe with the band in it.
-static String whyNotUpdate (Mixer& m)
-{
-    if (const auto e = m.whyNotClose(); e.isNotEmpty()) return e;
-    const auto other = startup::called (! m.host);
-    juce::InterProcessLock open ("juceAppLock_" + other);        // JUCE holds this while a program that opens once is open
-    if (! open.enter (0)) return "Close " + other + " first. The update is for both";
-    open.exit();
-    return {};
-}
-
 Server::Server (Mixer& m, const juce::File& data, int port, juce::File folder, int port192) : mixer (m), desk (port192), speakers (data),
-    update (data, ! (bool) m.state()["pretend"], { [&m] { return whyNotUpdate (m); }, [&m] (bool on) { m.aboutToClose (on); },
-            [] { juce::MessageManager::callAsync ([] { if (auto* a = juce::JUCEApplicationBase::getInstance()) a->quit(); }); }, [&m] { m.changed(); }, m.host }), real192 (port192 > 0 || ! (bool) m.state()["pretend"])
+    update (data, ! (bool) m.state()["pretend"], { [&m] { return m.whyNotClose(); }, [&m] (bool on) { m.aboutToClose (on); },
+            [] { juce::MessageManager::callAsync ([] { if (auto* a = juce::JUCEApplicationBase::getInstance()) a->quit(); }); }, [&m] { m.changed(); } }), real192 (port192 > 0 || ! (bool) m.state()["pretend"])
 {
     closing = false;
     // Only pages this program served may use it, so a web page open in a browser can't touch the mix.
