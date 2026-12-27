@@ -438,7 +438,7 @@ const cardHtml = (c, on) => `<section class="panel col"><div class="row"><h2>Sou
     <select id="card" aria-label="Sound card">${option('', 'Pick one', c.name || c.want ? 'x' : '')}${c.cards.map((x, i) => option(i, `${x.name}${x.type === 'ASIO' || S.pretend ? '' : ' (' + x.type + ', slow)'}`, x.name === (c.name || c.want) ? i : -1)).join('')}</select>
     ${c.problem ? `<span class="amber">${esc(c.problem)}</span><button data-do="card">Try again</button><span class="soft">It keeps looking for it, so it\u2019s picked up when it comes on.</span>` : ''}
     ${on ? `<span class="soft">Buffer. Smaller is quicker but works the PC harder.</span><div class="row" style="flex-wrap:wrap">${c.sizes.filter((n) => [16, 32, 64, 128, 256, 512].includes(n) || n === c.buffer).map((n) => `<button class="small ${n === c.buffer ? 'on' : ''}" data-buffer="${n}">${n}</button>`).join('')}${c.panel ? '<button class="small" data-do="panel">Its own settings</button>' : ''}</div>
-    <div class="row"><span>${c.rate / 1000} kHz. Delay is what the card says. Test it to be sure.</span></div><div class="row"><span>Slowest moment just now</span><b id="worst" class="end"></b></div><span class="soft">Over 100% is a dropout. If you hear clicks, pick a bigger buffer.</span><div class="row"><span>Dropouts</span><b id="late" class="end"></b><button class="small" data-do="clearLate">Clear</button></div>` : ''}
+    <div class="row"><span>${c.rate / 1000} kHz. Delay is what the card says. Test it to be sure.</span></div><div class="row"><span>Slowest moment just now</span><b id="worst" class="end"></b></div><span class="soft">Over 100% is a dropout. The bar along the top counts them. If Plugins goes up, pick a bigger buffer or switch a plugin off. If only In or Out does, look at the USB lead and what else the PC is doing.</span>` : ''}
     ${S.host ? '' : '<span class="soft">Turn the Studio 192\u2019s own mixer down in Universal Control, or everyone hears everything twice.</span>'}</section>`;
 const pluginsHtml = (p) => `<section class="panel col"><div class="row"><h2>Plugins</h2><b class="end">${p.found} found</b></div>${p.on ? `<span>Looking in ${esc(p.now)}, ${p.done} of ${p.total}. WaveShell holds all your Waves plugins and can take a few minutes.</span><button data-do="stopScan">Stop looking</button>` : `<span class="soft">VST3 plugins, FabFilter and Waves included.</span><div class="row"><button class="grow ${p.found ? '' : 'go'}" data-do="scan">Find plugins</button>${p.bad ? `<button data-do="bad">${p.bad} didn\u2019t open</button>` : ''}</div>`}</section>`;
 const startsHtml = () => `<section class="panel col"><div class="row"><h2 class="grow">Open when Windows starts</h2><button class="switch" role="switch" aria-checked="${S.startsUp}" aria-label="Open when Windows starts" data-do="startUp"></button></div><span class="soft">The sound still starts off.</span></section>`;
@@ -483,7 +483,7 @@ const draw = () => {
 };
 const head = () => {
   const c = S.card, on = c.name && !c.stopped, total = cardMs() + slowest() + S.main.ms;
-  $('#status').innerHTML = `<span id="tapeflag"></span><span class="cardname"><span class="dot ${on ? '' : 'bad'}"></span>${esc(on ? c.name : c.problem || 'Sound card stopped')}</span>${on ? `<span class="extra" title="Sound card and the slowest ${S.host ? 'rack' : 'channel and main plugins'} together">Delay <b class="${speed(total) === 'ok' ? '' : 'amber'}">${ms(total)}</b></span><span class="extra" title="How much of the PC\u2019s time the sound takes, on average. The slowest moment is in Setup">Load <b id="load"></b></span>` : ''}${S.speakers.set ? `<span class="speak">Speakers<button data-do="speakers" data-on="1" class="${S.speakers.last === true ? 'on' : ''}">On</button><button data-do="speakers" data-on="0" class="${S.speakers.last === false ? 'on' : ''}">Off</button></span>` : ''}<button data-do="lock" aria-pressed="${locked}" class="${locked ? 'on' : ''}">${locked ? 'Unlock' : 'Lock'}</button>`;
+  $('#status').innerHTML = `<span id="tapeflag"></span><span class="cardname"><span class="dot ${on ? '' : 'bad'}"></span>${esc(on ? c.name : c.problem || 'Sound card stopped')}</span>${on ? `<span class="extra" title="Sound card and the slowest ${S.host ? 'rack' : 'channel and main plugins'} together">Delay <b class="${speed(total) === 'ok' ? '' : 'amber'}">${ms(total)}</b></span>` : ''}${S.speakers.set ? `<span class="speak">Speakers<button data-do="speakers" data-on="1" class="${S.speakers.last === true ? 'on' : ''}">On</button><button data-do="speakers" data-on="0" class="${S.speakers.last === false ? 'on' : ''}">Off</button></span>` : ''}<button data-do="lock" aria-pressed="${locked}" class="${locked ? 'on' : ''}">${locked ? 'Unlock' : 'Lock'}</button>`;
   const broken = all().flatMap((s) => s.plugins.filter((p) => p.fault).map((p) => `${p.name} on ${s.name} is off: ${p.fault.toLowerCase()}`));
   const t = !live ? 'The mixer has stopped answering. Is the program still open?' + (S.host ? ' If the PA has lost the vocals, bring the dry ones up on the desk.' : '') : S.note || (broken.length ? broken.join('. ') + '.' : '');
   $('#alert').hidden = !t;
@@ -516,10 +516,15 @@ const paint = () => {
     const [t, c] = s.mute ? ['MUTED', 'bad'] : hot ? ['TOO HOT', 'bad'] : bad ? ['PLUGIN OFF', 'warn'] : s.part === 'f' && !s.plugins.some((p) => p.on) ? ['NO PLUGIN', ''] : v < -70 ? ['QUIET', ''] : M.off?.[s.id] != null ? (Math.abs(M.off[s.id]) < 1.5 ? ['ON TARGET', 'good'] : [`${M.off[s.id] < 0 ? 'LOW' : 'HIGH'} ${Math.abs(M.off[s.id]).toFixed(1)}`, 'warn']) : [Math.round(v) + ' dB', ''];
     el.textContent = t.replace('-', '\u2212'); el.className = 'chip ' + c;
   });
-  const load = $('#load'), late = $('#late');
-  if (load) { load.textContent = Math.round(M.load) + '%'; load.className = M.load > 60 ? 'amber' : ''; }
+  health();
   const worst = $('#worst'); if (worst) { worst.textContent = Math.round(M.worst) + '%'; worst.className = 'end' + (M.worst > 80 ? ' amber' : ''); }
-  if (late) late.textContent = M.late;
+};
+// The bar along the top. It's part of the page and never drawn again, only filled in.
+const health = () => {
+  const fill = (id, v, warn, bad) => { const known = v != null && v >= 0; $(`#${id}n`).textContent = known ? Math.round(v) + '%' : '\u2013'; const el = $('#' + id); el.style[id === 'hpeak' ? 'left' : 'width'] = Math.min(100, known ? v : 0) + '%'; el.className = v > bad ? 'bad' : v > warn ? 'warn' : ''; };
+  const on = M.running && live;
+  fill('hload', on ? M.load : null, 60, 85); fill('hpeak', on ? M.peak : null, 80, 100); fill('hcpu', live ? M.cpu : null, 80, 95); fill('hmem', live ? M.memory : null, 85, 95);
+  for (const [id, n] of [['hin', M.lostIn], ['hout', M.lostOut], ['late', M.late]]) { const el = $('#' + id); el.textContent = n; el.className = n ? 'some' : ''; }
 };
 
 //---------------------------------------------------------------- small windows
@@ -724,7 +729,7 @@ let tapeWas = '';
       if (!live) { live = true; await refresh(); }
       if (!S || (M.rev !== S.rev && !drag && !wheeling && !waiting.size)) await refresh();
       paint();
-    } catch { if (live) { live = false; if (S) head(); } }
+    } catch { if (live) { live = false; if (S) head(); if (M) health(); } }
     await new Promise((f) => setTimeout(f, live ? 50 : 1000));
   }
 })();

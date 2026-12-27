@@ -1,5 +1,14 @@
 # Plugin Host changes
 
+## 0.2.0
+**A health bar along the top** (Glen, 28/12/2026), on every screen.
+- How much of its time the PC is using for the sound, on average, with a white line at the slowest moment since Reset. Over 100% is a dropout.
+- How busy the whole PC is, and its memory, with every program counted.
+- Dropouts, counted three ways, so you can tell where a click came from. **In**: sound from the card that never arrived. **Out**: sound that got back to the card too late. **Plugins**: the plugins took too long. Slow plugins usually put one on Out as well.
+- Reset starts the peak and the counts again, and works when it's locked. So does turning the sound on, or changing the card.
+- In and Out are worked out from when each block of sound turns up, as the sound card's driver doesn't say. Not tried yet on the real 24R.
+- It takes over from Load at the top and Dropouts in Setup.
+
 ## 0.1.0
 **The Plugin Host, for gigs** (Glen, 27/12/2026: "I want our version of SuperRack"). It's its own program, beside Studio Mix Live, with its own installer, settings and updates.
 - Each vocal comes off the StudioLive 24R by USB, goes through its plugins, and goes back on its own spare channel. The desk still does all the mixing.

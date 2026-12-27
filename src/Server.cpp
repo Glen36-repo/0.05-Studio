@@ -43,7 +43,7 @@ static var onMessageThread (std::function<var()> f)
 }
 
 // Lock is for the whole mixer, not just the screen that pressed it. These still work.
-static bool worksWhenLocked (const String& what) { return juce::StringArray { "stop", "lock", "sound", "noted", "previewScene", "tuneSee", "tuneStop", "crash" }.contains (what); }
+static bool worksWhenLocked (const String& what) { return juce::StringArray { "stop", "lock", "sound", "noted", "clearLate", "previewScene", "tuneSee", "tuneStop", "crash" }.contains (what); }
 static const char* const lockedText = "The mixer is locked. Unlock it at the top right";
 
 Server::Server (Mixer& m, const juce::File& data, int port, juce::File folder, int port192) : mixer (m), desk (port192), speakers (data),
@@ -230,7 +230,7 @@ var Server::loudest (double secs)
         }
     }
     auto* o = new juce::DynamicObject();
-    o->setProperty ("listened_seconds", secs); o->setProperty ("sound_is_on", last["sound"]); o->setProperty ("levels", list); o->setProperty ("load_percent", last["load"]); o->setProperty ("slowest_block_percent", last["worst"]); o->setProperty ("dropouts", last["late"]);
+    o->setProperty ("listened_seconds", secs); o->setProperty ("sound_is_on", last["sound"]); o->setProperty ("levels", list); o->setProperty ("load_percent", last["load"]); o->setProperty ("slowest_block_percent", last["worst"]); o->setProperty ("dropouts", last["late"]); o->setProperty ("dropouts_in", last["lostIn"]); o->setProperty ("dropouts_out", last["lostOut"]);
     auto* a = new juce::DynamicObject();
     a->setProperty ("ok", true); a->setProperty ("answer", var (o));
     return var (a);

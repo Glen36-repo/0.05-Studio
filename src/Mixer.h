@@ -6,6 +6,7 @@
 #include "Soundcheck.h"
 #include "Tape.h"
 #include "Which.h"
+#include "Pc.h"
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <array>
@@ -219,7 +220,8 @@ private:
     std::atomic<bool> dirty { false };
     std::atomic<double> cardIn { 0 }, cardOut { 0 };     // ms, what the sound card says
     juce::int64 lastBlocks = -1;
-    juce::uint32 lastHeard = 0, lastLook = 0;
+    Pc pc;
+    juce::uint32 lastHeard = 0, lastLook = 0, lastPc = 0;
     int looks = 0;
     bool cardRan = false;                                // since the program started, or a card was picked
     juce::uint32 dirtySince = 0, lastWindowSave = 0;

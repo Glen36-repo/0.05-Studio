@@ -12,6 +12,16 @@
   <nav id="nav" aria-label="Screens"></nav>
   <div id="status"></div>
 </header>
+<section id="health" aria-label="How the PC is keeping up">
+  <span class="hbar" title="How much of the time it has for each block of sound the PC is using, on average. The white line is the slowest one since Reset. Over 100% is a dropout"><i id="hload"></i><u id="hpeak"></u><span>Sound <b id="hloadn"></b></span><span>Peak <b id="hpeakn"></b></span></span>
+  <span class="hbar thin" title="The whole PC, every program counted"><i id="hcpu"></i><span>PC <b id="hcpun"></b></span></span>
+  <span class="hbar thin" title="Memory in use on the PC, every program counted"><i id="hmem"></i><span>Memory <b id="hmemn"></b></span></span>
+  <span class="hdrop">Dropouts</span>
+  <span title="Sound from the card that never got here. Look at the USB lead, the port and the sound card">In <b id="hin"></b></span>
+  <span title="Sound that got back to the card too late, so there was a gap. If Plugins is going up too, that’s why. If not, something else held the PC up">Out <b id="hout"></b></span>
+  <span title="The plugins took longer than there was. Pick a bigger buffer in Setup, or switch a plugin off">Plugins <b id="late"></b></span>
+  <button class="small" data-do="clearLate" title="Start the peak and the dropouts again">Reset</button>
+</section>
 <div id="alert" role="alert" hidden></div>
 <main id="main"></main>
 <footer id="foot"></footer>

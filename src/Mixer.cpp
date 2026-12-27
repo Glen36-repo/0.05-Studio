@@ -197,7 +197,7 @@ String Mixer::openCard (const var& want)
 {
     String type = want["type"], name = want["name"];
     card->closeAudioDevice();
-    engine.late = 0;
+    engine.clearHealth();
     card->getAvailableDeviceTypes();        // looks for them the first time; nothing opens before that
     if (name.isEmpty())             // first time: the Studio 192 if it's there, or the desk for the Plugin Host
         for (auto* t : card->getAvailableDeviceTypes())
@@ -307,6 +307,7 @@ void Mixer::timerCallback()
     if (tape.problem.isNotEmpty()) { const juce::ScopedLock l (lock); note = tape.problem; tape.problem = {}; ++rev; }
     const auto now = juce::Time::getMillisecondCounter();
     mindCard (now);
+    if (now - lastPc >= 1000) { lastPc = now; pc.look(); }
     if (soundBackBy != 0)
     {
         if (engine.isRunning() && engine.blocks > 20) { soundBackBy = 0; engine.sound.set (1, 4.0f); ++rev; }
@@ -809,7 +810,8 @@ var Mixer::meters()
     for (auto* n : const_cast<Graph&> (engine.graph()).all()) for (auto& s : n->chain) if (s->reduction && s->active()) put (less, s->id, std::round (s->less * 10) / 10);
     Array<var> ins;
     for (auto& p : engine.inputPeaks) ins.add (meterDb (*p));
-    return obj ({ { "rev", rev.load() }, { "sound", soundIsOn() }, { "running", engine.isRunning() }, { "load", std::round (engine.load * 1000) / 10 }, { "worst", std::round (engine.worst * 1000) / 10 }, { "late", engine.late.load() }, { "strips", o }, { "less", less }, { "ins", ins },
+    return obj ({ { "rev", rev.load() }, { "sound", soundIsOn() }, { "running", engine.isRunning() }, { "load", std::round (engine.load * 1000) / 10 }, { "worst", std::round (engine.worst * 1000) / 10 }, { "peak", std::round (engine.peak * 1000) / 10 }, { "late", engine.late.load() }, { "lostIn", engine.lostIn.load() }, { "lostOut", engine.lostOut.load() }, { "cpu", pc.cpu.load() }, { "memory", pc.memory.load() },
+                   { "strips", o }, { "less", less }, { "ins", ins },
                   { "off", offTarget }, { "check", soundcheckVar() }, { "tape", tape.progress() }, { "tune", tuneProgress() } });
 }
 
@@ -931,7 +933,7 @@ var Mixer::act (const var& w)
     if (what == "sound")
     {
         if (! engine.isRunning() && (bool) w["on"]) return fail ("The sound card isn't running. Look in Setup.");
-        if ((bool) w["on"]) engine.late = 0;
+        if ((bool) w["on"]) engine.clearHealth();
         engine.sound.set ((bool) w["on"] ? 1.0f : 0.0f, (bool) w["on"] ? 1.0f : juce::jlimit (0.05f, 2.0f, (float) w["over"]));
         ++rev;
         return good();
@@ -1238,6 +1240,6 @@ var Mixer::act (const var& w)
         if (taps.size() > 1) engine.bpm = juce::jlimit (40.0, 240.0, 60000.0 * (double) (taps.size() - 1) / (taps.back() - taps.front()));
         return done();
     }
-    if (what == "clearLate") { engine.late = 0; ++rev; return good(); }
+    if (what == "clearLate") { engine.clearHealth(); ++rev; return good(); }
     return fail ("Don't know how to: " + what);
 }

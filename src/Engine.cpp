@@ -162,6 +162,7 @@ Engine::~Engine() { live = nullptr; }
 void Engine::prepare (double rate, int block)
 {
     sampleRate = rate; blockSize = juce::jmax (16, block);
+    clock.restart();
     fall = (float) std::pow (10.0, -20.0 / 20.0 * blockSize / rate);      // meters drop 20 dB a second
     for (auto& b : fxBus) b.setSize (2, blockSize);
     mixBus.setSize (maxMixes, blockSize);
@@ -219,14 +220,18 @@ void Engine::process (const float* const* in, int numIn, float* const* out, int 
     for (int c = 0; c < numOut; ++c) if (out[c] != nullptr) juce::FloatVectorOperations::clear (out[c], n);
     for (int off = 0; off < n; off += blockSize) chunk (in, numIn, out, numOut, off, juce::jmin (blockSize, n - off));
 
-    const float took = (float) (juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - start) * sampleRate / n);
-    timed (took, n);
+    const double came = juce::Time::highResolutionTicksToSeconds (start), gave = juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks());
+    timed ((float) ((gave - came) * sampleRate / n), n);
+    const auto lost = clock.block (came, gave, n / sampleRate);
+    if (lost.in) ++lostIn;
+    if (lost.out) ++lostOut;
     ++blocks;
 }
 
 void Engine::timed (float share, int n)
 {
     if (share > 1.0f) ++late;
+    if (share > peak) peak = share;
     load = load + (share - load) * juce::jmin (1.0f, (float) (n / (sampleRate * 2)));
     if ((worstFor += n) > sampleRate * 5) { worstFor = 0; worstBefore = worstNow; worstNow = 0; }
     worstNow = juce::jmax (worstNow, share);

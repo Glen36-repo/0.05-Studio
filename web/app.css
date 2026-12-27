@@ -25,6 +25,10 @@ nav { display: flex; height: 64px; } nav button { min-height: 0; height: 64px; b
 #status { min-width: 0; } #status > * { flex: none; } #status .cardname { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 1420px) { #status .extra { display: none; } }
 @media (max-width: 1260px) { .logo h1 { display: none; } header { gap: 12px; } nav button { padding: 0 10px; } }
+#health { flex: none; height: 36px; padding: 0 16px; display: flex; align-items: center; gap: 14px; background: #0c0c10; border-bottom: 1px solid var(--edge); color: #c9c9d4; font-size: 13px; white-space: nowrap; } #health b { color: #fff; } #health b.some { color: var(--bg); background: var(--amber); border-radius: 4px; padding: 1px 6px; }
+.hbar { position: relative; width: 260px; height: 24px; flex: 0 1 auto; min-width: 170px; padding: 0 10px; display: flex; align-items: center; justify-content: space-between; border-radius: 4px; overflow: hidden; background: #1c1c25; } .hbar.thin { width: 130px; min-width: 112px; } .hbar span { position: relative; }
+.hbar i, .hbar u { position: absolute; top: 0; bottom: 0; left: 0; } .hbar i { width: 0; background: #1f7a45; } .hbar i.warn { background: #8a6010; } .hbar i.bad { background: var(--red); } .hbar u { width: 2px; margin-left: -2px; background: #fff; }
+.hdrop { margin-left: auto; color: var(--soft); } #health button { min-height: 28px; }
 .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--green); margin-right: 8px; } .dot.bad { background: #ff5a4f; } .dot.off { background: #66667a; }
 #alert { flex: none; padding: 10px 16px; background: #4a3208; color: var(--amber); font-weight: 600; display: flex; align-items: center; gap: 12px; }
 main { flex: 1; min-height: 0; padding: 12px 16px; display: flex; gap: 12px; } main.stack { flex-direction: column; }

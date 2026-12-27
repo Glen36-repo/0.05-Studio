@@ -43,6 +43,26 @@ def test_touching_a_fader_doesnt_jump_it_and_dragging_moves_it(app, page):  # no
     assert app.wait(lambda: app.strip("ch1")["fader"] == -10)
 
 
+def test_the_bar_along_the_top_counts_a_gap_and_resets(app, page):  # noqa: F811
+    page.wait_for_function("/^\\d+%$/.test(document.querySelector('#hloadn').textContent) && /^\\d+%$/.test(document.querySelector('#hcpun').textContent)")
+    time.sleep(1.5)
+    app.ok("clearLate")
+    off = app.data / "card-off"
+    off.write_text("")
+    time.sleep(1)
+    off.unlink()
+    assert app.wait(lambda: app.meters()["lostIn"] >= 1 and app.meters()["lostOut"] >= 1)
+    page.wait_for_selector("#hin.some")
+    page.click("[data-do=lock]")
+    page.wait_for_selector("body.locked")
+    page.click("#health [data-do=clearLate]")                     # Reset works when it's locked: it doesn't touch the mix
+    page.wait_for_selector("#hin:not(.some)")
+    assert app.meters()["lostIn"] == 0 and app.meters()["cpu"] >= 0 and 0 < app.meters()["memory"] <= 100
+    for wide in (1100, 1440, 1920):
+        page.set_viewport_size({"width": wide, "height": 900})
+        assert page.evaluate("document.querySelector('#health').scrollWidth <= innerWidth")
+
+
 def test_lock_stops_everything_but_stop(app, page):  # noqa: F811
     page.click("#sound")
     assert app.wait(lambda: app.state()["sound"])

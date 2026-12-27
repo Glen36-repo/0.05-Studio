@@ -3,6 +3,7 @@
 #pragma once
 #include "Reduction.h"
 #include "Tune.h"
+#include "Clock.h"
 
 constexpr int maxMixes = 8, numFx = 2, maxInputs = 16, numGroups = 3;
 constexpr float offDb = -100.0f, topDb = 10.0f;
@@ -223,7 +224,9 @@ public:
     std::atomic<double> bpm { 120.0 };
     std::atomic<float> load { 0 }, worst { 0 };          // share of the time available, 0 to 1: averaged over about 2 s, and the slowest block of the last 5 to 10
     void timed (float share, int n);                     // one block took this share of its time
-    std::atomic<int> late { 0 };                         // blocks that took too long
+    std::atomic<float> peak { 0 };                       // the slowest block since clearHealth
+    std::atomic<int> late { 0 }, lostIn { 0 }, lostOut { 0 };     // dropouts since clearHealth: the plugins took too long, sound from the card that never got here, and sound that got back to it too late
+    void clearHealth() { late = 0; lostIn = 0; lostOut = 0; peak = 0; }
     std::atomic<juce::int64> blocks { 0 };
     std::vector<std::unique_ptr<std::atomic<float>>> inputPeaks;
     const float* const* mainMix (int n) const { return n <= mainCopy.getNumSamples() ? mainCopy.getArrayOfReadPointers() : nullptr; }    // audio thread, after process: Main as it goes out, whether the sound is on or not
@@ -243,6 +246,7 @@ private:
     std::atomic<Graph*> live { nullptr };
     std::vector<std::pair<std::unique_ptr<Graph>, juce::int64>> old;
     std::atomic<bool> running { false };
+    BlockClock clock;                                    // audio thread, or while nothing is running
     float worstNow = 0, worstBefore = 0; double worstFor = 0;     // timed
     double sampleRate = 48000;
     int blockSize = 128;

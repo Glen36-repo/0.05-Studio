@@ -173,6 +173,23 @@ int main()
       for (int i = 0; i < 3000; ++i) r.e.timed (0.3f, 64); CHECK (r.e.worst > 1.1f);
       for (int i = 0; i < 8000; ++i) r.e.timed (0.3f, 64); CHECK (r.e.worst < 0.31f); }
 
+    // the slowest block stays until it's cleared
+    { Rig r; r.e.prepare (48000, 64); r.e.timed (1.2f, 64); for (int i = 0; i < 20000; ++i) r.e.timed (0.3f, 64); CHECK (r.e.peak > 1.1f); r.e.lostIn = 2; r.e.lostOut = 3; r.e.clearHealth(); CHECK (r.e.peak == 0 && r.e.late == 0 && r.e.lostIn == 0 && r.e.lostOut == 0); }
+
+    // sound lost at the card, told from blocks that are only late
+    for (int size : { 16, 64, 256, 512 })
+    {
+        const double secs = size / 48000.0, quarter = secs / 4;
+        struct Card { BlockClock c; juce::Random rnd { 7 }; double at = 100, late = 0, jitter, took, drift = 0; int in = 0, out = 0;
+                      void run (double forSecs, double s) { for (int i = 0; i < forSecs / s; ++i) { at += s * (1 + drift); const double came = at + late + rnd.nextDouble() * jitter; const auto l = c.block (came, came + took, s); in += l.in; out += l.out; } } };
+        auto card = [&] { Card k; k.jitter = k.took = quarter; k.run (5, secs); return k; };
+        { auto k = card(); k.drift = 1e-4; k.run (30, secs); k.drift = -1e-4; k.run (30, secs); CHECK (k.in == 0 && k.out == 0); }      // the card's clock and the PC's never quite agree
+        { auto k = card(); k.at += secs * (size < 64 ? 3 : 1); k.run (5, secs); CHECK (k.in == 1); CHECK (k.out == 1); k.at += 0.05; k.run (5, secs); CHECK (k.in == 2 && k.out == 2); }     // blocks that never came
+        { auto k = card(); k.late = secs * 1.5; k.run (secs * 1.5, secs); k.late = 0; k.run (5, secs); CHECK (k.in == 0 && k.out == 1); }  // held up, then caught up: nothing lost coming in
+        { auto k = card(); k.took = secs * 1.6; k.run (secs * 1.5, secs); k.took = quarter; k.run (5, secs); CHECK (k.in == 0 && k.out == 1); }  // one slow block
+        { auto k = card(); k.at += 3; k.c.restart(); k.run (5, secs); CHECK (k.in == 0 && k.out == 0); }
+    }
+
     std::cout << ran - bad << " of " << ran << " checks passed\n";
     return bad ? 1 : 0;
 }

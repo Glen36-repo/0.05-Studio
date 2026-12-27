@@ -1,5 +1,14 @@
 # Changes
 
+## 0.11.0
+**A health bar along the top** (Glen, 28/12/2026), on every screen.
+- How much of its time the PC is using for the sound, on average, with a white line at the slowest moment since Reset. Over 100% is a dropout.
+- How busy the whole PC is, and its memory, with every program counted.
+- Dropouts, counted three ways, so you can tell where a click came from. **In**: sound from the card that never arrived. **Out**: sound that got back to the card too late. **Plugins**: the plugins took too long. Slow plugins usually put one on Out as well.
+- Reset starts the peak and the counts again, and works when it's locked. So does turning the sound on, or changing the card.
+- In and Out are worked out from when each block of sound turns up, as the sound card's driver doesn't say. Not tried yet on the real Studio 192.
+- It takes over from Load at the top and Dropouts in Setup. Claude can read the counts too.
+
 ## 0.10.0
 **Tune: even out each speaker** (Glen, 27/12/2026). A new screen, for each side of Main and each monitor.
 - **Tone**: plays a test sound through one speaker, listens with the tuning mic, and suggests an EQ. Measure a few spots and it averages them. It mostly turns down what's too loud: a lift is 3 dB at most and never narrow, and nothing is lifted where the speaker doesn't play. Load the mic's own .txt file to make the top end right.
