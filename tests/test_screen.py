@@ -210,3 +210,25 @@ def test_a_plugins_name_on_the_mix_opens_its_window(app, page):  # noqa: F811
     assert app.wait(lambda: app.strip("ch1")["plugins"][0]["open"])
     page.click(".strip .plugs .add")
     page.wait_for_selector(".card .title")
+
+
+def test_picking_what_to_record(app, page):  # noqa: F811
+    page.click("nav [data-view=Recordings]")
+    page.click("[data-taping=inputs]")
+    page.wait_for_selector("[data-taping=inputs][aria-pressed=false]")
+    page.click("[data-taping=main]")                        # it won't switch off the last one
+    time.sleep(0.5)
+    assert app.state()["taping"]["main"] and "the main output, 24 bit" in page.inner_text("#main")
+    page.click("[data-do=record]")
+    page.wait_for_selector("[data-taping=inputs]:disabled")
+    time.sleep(1.2)
+    page.click("[data-do=record]")
+    page.wait_for_selector(".take [data-do=play]:disabled")
+    assert "main output only" in page.inner_text(".take")
+
+
+def test_the_rack_shows_how_far_a_compressor_turns_down(app, page):  # noqa: F811
+    kit = app.ok("addPlugin", id="ch6", plugin=app.plugin("Test Kit"))["slot"]
+    app.ok("turn", id=kit, index=1, to=0.25)
+    page.click('.name[data-rack="ch6"]')
+    page.wait_for_function("document.querySelector('[data-less]')?.textContent === 'Turning down 6.0 dB'")

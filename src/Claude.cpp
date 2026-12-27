@@ -117,7 +117,7 @@ var Mixer::claude (const var& request)
         const auto shape = { "id", "name", "part", "in", "stereo", "solo", "split", "knobs" };
         const auto speaker = { "id", "name", "out", "ceiling", "split", "knobs", "mine" };
         return say (obj ({ { "sound_is_on", s["sound"] }, { "sound_card", s["card"] }, { "channels", every (s["inputs"], shape) }, { "fx_returns", every (s["fx"], shape) }, { "main", some (s["main"], speaker) }, { "monitor_mixes", every (s["mixes"], speaker) },
-                           { "solo_output", s["soloOut"] }, { "tempo", s["bpm"] }, { "scenes", s["scenes"] }, { "saved_chains", s["chains"] }, { "recordings", s["tape"] }, { "phones_on", (int) s["phones"] > 0 }, { "opens_with_windows", s["startsUp"] }, { "finding_plugins", s["plugins"] },
+                           { "solo_output", s["soloOut"] }, { "tempo", s["bpm"] }, { "scenes", s["scenes"] }, { "saved_chains", s["chains"] }, { "recordings", s["tape"] }, { "recording_setup", s["taping"] }, { "phones_on", (int) s["phones"] > 0 }, { "opens_with_windows", s["startsUp"] }, { "finding_plugins", s["plugins"] },
                            { "undo_would_undo", s["undo"] }, { "note", "in and out count from 0, so input 1 is 0. -1 is none. A stereo channel, Main and a pair use the next one too" } }));
     }
 
@@ -385,7 +385,7 @@ var Mixer::claude (const var& request)
             { "addChannel", '-' }, { "addMix", '-' }, { "edit", 's' }, { "remove", 's' }, { "move", 's' }, { "copyMix", 'm' }, { "mine", 'm' }, { "soloOut", '-' }, { "card", '-' }, { "tone", '-' }, { "tempo", '-' }, { "clearLate", '-' },
             { "saveScene", 'c' }, { "editScene", 'c' }, { "deleteScene", 'c' }, { "movePlugin", 'i' }, { "openPlugin", 'i' }, { "retryPlugin", 'i' }, { "measure", 's' }, { "split", 's' }, { "ab", 's' }, { "setKnob", 's' },
             { "copyChain", 's' }, { "loadChain", 's' }, { "saveChain", 's' }, { "deleteChain", '-' }, { "scan", '-' }, { "stopScan", '-' }, { "bringUp", '-' }, { "learn", '-' }, { "analyse", '-' }, { "fix", 'i' }, { "keep", 'i' }, { "clearFinds", '-' },
-            { "check", 'i' }, { "closeCheck", '-' }, { "play", 'i' }, { "stopPlay", '-' }, { "seek", '-' }, { "deleteTake", 'i' }, { "phones", '-' }, { "newKey", 'm' }, { "startUp", '-' } };
+            { "check", 'i' }, { "closeCheck", '-' }, { "play", 'i' }, { "stopPlay", '-' }, { "seek", '-' }, { "deleteTake", 'i' }, { "phones", '-' }, { "newKey", 'm' }, { "startUp", '-' }, { "taping", '-' } };
         const auto it = can.find (what);
         if (it == can.end()) return fail ("No action called " + what);
         if (checking && what != "check") return fail ("A soundcheck is running. Wait for it to finish, or stop it");
@@ -430,7 +430,7 @@ var Mixer::claude (const var& request)
             { "openPlugin", "opened" }, { "retryPlugin", "tried again" }, { "measure", "measured the delay on" }, { "split", "changed the split on" }, { "ab", "swapped A and B on" }, { "setKnob", "set up a big knob on" }, { "copyChain", "copied the plugins from" },
             { "loadChain", "loaded saved plugins on" }, { "saveChain", "saved the plugins from" }, { "deleteChain", "deleted a saved chain" }, { "scan", "started finding plugins" }, { "stopScan", "stopped finding plugins" }, { "bringUp", "brought up the faders that were down" },
             { "learn", "learned the targets" }, { "analyse", "analysed the balance" }, { "fix", "fixed a balance problem" }, { "keep", "kept a balance as it is" }, { "clearFinds", "cleared the analysis" }, { "check", "pressed a soundcheck button" }, { "closeCheck", "closed the soundcheck" },
-            { "play", "played a recording" }, { "stopPlay", "stopped the recording" }, { "seek", "skipped in the recording" }, { "deleteTake", "deleted the recording" }, { "phones", "changed whether phones can get in" }, { "newKey", "made a new phone key for" }, { "startUp", "changed whether the mixer opens with Windows" } };
+            { "play", "played a recording" }, { "stopPlay", "stopped the recording" }, { "seek", "skipped in the recording" }, { "deleteTake", "deleted the recording" }, { "phones", "changed whether phones can get in" }, { "newKey", "made a new phone key for" }, { "startUp", "changed whether the mixer opens with Windows" }, { "taping", "changed what gets recorded, or where" } };
         const bool names = it->second != '-' && ! juce::StringArray { "fix", "keep", "check", "play" }.contains (what);
         return pass (a, String (words.at (what)) + (names ? " " + called : String()) + soften (was));
     }

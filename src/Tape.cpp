@@ -6,12 +6,27 @@ static constexpr juce::int64 gb = 1024 * 1024 * 1024;
 Tape::Tape (const File& f) : folder (f) { disk.startThread(); }
 Tape::~Tape() { stopRecording(); stopPlaying(); disk.stopThread (4000); }
 
-String Tape::record (const String& name, const std::vector<Track>& tracks, int mainOut, double r)
+String Tape::keepIn (const File& f)
+{
+    if (isRecording) return "Stop recording first";
+    if (isPlaying) return "Stop playing first";
+    if (f == folder) return {};
+    if (! f.isDirectory() && f.createDirectory().failed()) return "Couldn't make that folder";
+    const auto test = f.getNonexistentChildFile ("studio-mix-test", ".tmp");
+    if (! test.replaceWithText ("x")) return "That folder can't be written to";
+    test.deleteFile();
+    const juce::ScopedLock m (meta);
+    folder = f;
+    list = var();
+    return {};
+}
+
+String Tape::record (const String& name, const std::vector<Track>& tracks, bool mainToo, double r)
 {
     if (isRecording) return "Already recording";
     if (isPlaying) return "Stop playing first";
-    if (tracks.empty()) return "No inputs to record";
-    folder.createDirectory();
+    if (tracks.empty() && ! mainToo) return "Nothing to record. No channel has an input";
+    if (! folder.isDirectory() && folder.createDirectory().failed()) return "The folder for recordings isn't there: " + folder.getFullPathName() + ". Plug its drive in, or pick another";
     if (folder.getBytesFreeOnVolume() < 2 * gb) return "Not enough room on the disk";
     const auto when = juce::Time::getCurrentTime();
     const auto dir = folder.getNonexistentChildFile (when.formatted ("%Y-%m-%d %H.%M"), "", false);
@@ -20,7 +35,7 @@ String Tape::record (const String& name, const std::vector<Track>& tracks, int m
     juce::WavAudioFormat wav;
     std::vector<Writer> fresh;
     juce::Array<var> files;
-    auto open = [&] (const Track& t, bool out)
+    auto open = [&] (const Track& t, bool main)
     {
         const auto file = dir.getChildFile (String (files.size() + 1).paddedLeft ('0', 2) + " " + File::createLegalFileName (t.name) + ".wav");
         std::unique_ptr<juce::OutputStream> s = file.createOutputStream();
@@ -29,15 +44,15 @@ String Tape::record (const String& name, const std::vector<Track>& tracks, int m
         if (w == nullptr) return false;
         auto tw = std::make_unique<juce::AudioFormatWriter::ThreadedWriter> (w.release(), disk, (int) r * 4);
         tw->setFlushInterval ((int) r * 5);              // so a power cut only loses the last few seconds
-        fresh.push_back ({ std::move (tw), t.first, t.stereo, out });
+        fresh.push_back ({ std::move (tw), t.first, t.stereo, main });
         auto* o = new juce::DynamicObject();
-        o->setProperty ("file", file.getFileName()); o->setProperty ("id", t.id); o->setProperty ("name", t.name); o->setProperty ("in", t.first); o->setProperty ("stereo", t.stereo); o->setProperty ("mix", out);
+        o->setProperty ("file", file.getFileName()); o->setProperty ("id", t.id); o->setProperty ("name", t.name); o->setProperty ("in", t.first); o->setProperty ("stereo", t.stereo); o->setProperty ("mix", main);
         files.add (var (o));
         return true;
     };
     bool ok = true;
     for (auto& t : tracks) ok = ok && open (t, false);
-    if (mainOut >= 0) ok = ok && open ({ "main", "MAIN MIX", mainOut, true }, true);
+    if (mainToo) ok = ok && open ({ "main", "MAIN MIX", 0, true }, true);
     if (! ok) { fresh.clear(); dir.deleteRecursively(); return "Couldn't make the files"; }
 
     auto* o = new juce::DynamicObject();
@@ -79,6 +94,8 @@ String Tape::play (const String& take, const std::map<String, int>& patch, doubl
     juce::WavAudioFormat wav;
     std::vector<Reader> fresh;
     juce::int64 longest = 0;
+    const bool onlyMain = std::all_of (tracks->begin(), tracks->end(), [] (auto& f) { return (bool) f["mix"]; });
+    if (onlyMain) return "That one is only the main output, so it can't be played through the mixer. Show the files, and play it from there";
     for (auto& f : *tracks)
     {
         if (f["mix"]) continue;
@@ -130,6 +147,7 @@ String Tape::remove (const String& take)
 void Tape::check()
 {
     if (isPlaying && at >= length) stopPlaying();
+    if (isRecording && ! now.isDirectory()) { stopRecording(); problem = "The drive for recordings has gone, so recording stopped."; return; }
     if (isRecording && folder.getBytesFreeOnVolume() < gb) { stopRecording(); problem = "The disk is nearly full, so recording stopped. What you have is saved."; }
 }
 
@@ -154,15 +172,15 @@ const float* const* Tape::before (const float* const* in, int& numIn, int n)
     return ptrs.data();
 }
 
-void Tape::after (const float* const* in, int numIn, const float* const* out, int numOut, int n)
+void Tape::after (const float* const* in, int numIn, const float* const* main, int n)
 {
     if (! isRecording) return;
     const juce::SpinLock::ScopedTryLockType l (lock);
     if (! l.isLocked()) { ++lost; return; }
     for (auto& w : writers)
     {
-        const auto* from = w.fromOut ? out : in;
-        const int count = w.fromOut ? numOut : numIn, last = w.first + (w.stereo ? 1 : 0);
+        const auto* from = w.main ? main : in;
+        const int count = w.main ? (main != nullptr ? 2 : 0) : numIn, last = w.first + (w.stereo ? 1 : 0);
         if (last >= count || from[w.first] == nullptr || from[last] == nullptr) continue;
         const float* d[2] { from[w.first], from[last] };
         if (! w.file->write (d, n)) ++lost;
@@ -173,7 +191,8 @@ void Tape::after (const float* const* in, int numIn, const float* const* out, in
 var Tape::toVar()
 {
     const juce::ScopedLock m (meta);
-    if (list.isArray()) return list.clone();
+    if (list.isArray() && seen == folder.isDirectory()) return list.clone();
+    seen = folder.isDirectory();
     juce::Array<var> a;
     auto dirs = folder.findChildFiles (File::findDirectories, false);
     dirs.sort();
@@ -187,6 +206,7 @@ var Tape::toVar()
         double secs = t["secs"];
         if (t["secs"].isVoid()) if (auto* tr = t["tracks"].getArray(); tr && ! tr->isEmpty()) secs = (double) dirs[i].getChildFile ((*tr)[0]["file"].toString()).getSize() / ((double) t["rate"] * ((*tr)[0]["stereo"] ? 6 : 3));   // it was cut short
         o->setProperty ("id", dirs[i].getFileName()); o->setProperty ("name", t["name"]); o->setProperty ("when", t["when"]); o->setProperty ("secs", secs); o->setProperty ("mb", (double) (bytes / 1000000)); o->setProperty ("lost", t["lost"]);
+        if (auto* tr = t["tracks"].getArray()) o->setProperty ("onlyMain", std::all_of (tr->begin(), tr->end(), [] (auto& x) { return (bool) x["mix"]; }));
         a.add (var (o));
     }
     list = a;

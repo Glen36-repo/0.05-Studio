@@ -26,6 +26,8 @@ public:
     bool claudeMayChange() { const juce::ScopedLock l (lock); return claudeMay; }
     void tell (const juce::String& did);                 // shows Glen what Claude just did
     void saveNow();
+    juce::var asItIs();                                  // {sound, locked, phones}, for opening again after a crash
+    void comeBack (const juce::var& was, const juce::String& crashedIn);
     void changed() { ++rev; }                            // something the screen shows, kept elsewhere
     juce::var claude (const juce::var& request);         // {tool, with}, message thread (Claude.cpp). {ok, answer} or {ok, error}
 
@@ -124,6 +126,8 @@ private:
     std::map<juce::String, std::unique_ptr<juce::DocumentWindow>> windows;
     juce::StringArray openIds;                           // which of them are open, for other threads
     Tape tape;
+    bool tapeInputs = true, tapeMain = true;             // what RECORD records
+    std::unique_ptr<juce::FileChooser> picking;
     std::unique_ptr<Soundcheck> check;
     std::vector<int> checkNums;                          // which strip each of its parts is
     std::map<int, std::vector<float>> history;           // each input's level, ten a second, the last few minutes
@@ -139,6 +143,7 @@ private:
     double guardLeft = 0;
     std::map<int, double> fullFor;
     int phonePort = 0;
+    juce::uint32 soundBackBy = 0;                        // after a crash: the sound comes back once the card runs, if it does by then
     bool claudeMay = true, locked = false;
     juce::String claudeSaid;
     int claudeCount = 0;

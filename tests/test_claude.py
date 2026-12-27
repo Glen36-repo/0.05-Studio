@@ -265,3 +265,15 @@ def test_a_scene_fades_up_what_rises_a_long_way(app, claude):  # noqa: F811
     time.sleep(1.5)
     early = max(app.meters()["strips"]["main"][2:4])
     assert app.out("main", 2) > early + 6                    # still on its way up a second and a half in
+
+
+def test_it_hears_how_far_a_compressor_turns_down(app, claude):  # noqa: F811
+    kit = app.ok("addPlugin", id="ch6", plugin=app.plugin("Test Kit"))["slot"]
+    app.ok("addPlugin", id="ch6", plugin=app.plugin("Test Stereo"))
+    app.ok("turn", id=kit, index=1, to=0.25)                # level 0.5, which is 6 dB down
+    assert app.wait(lambda: app.meters()["less"] == {kit: -6.0})
+    assert [p["says"] for p in app.strip("ch6")["plugins"]] == [True, False]
+    bass = next(x for x in claude.ok("get_levels", seconds=1)["levels"] if x["name"] == "BASS")
+    assert bass["gain_reduction"] == [{"plugin": "Test Kit", "id": kit, "most_db": -6.0, "average_db": -6.0}]
+    app.set(**{f"slot__{kit}__on": 0})
+    assert app.wait(lambda: app.meters()["less"] == {})

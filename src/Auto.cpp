@@ -587,8 +587,8 @@ var Mixer::actAuto (const var& w)
         if (! (bool) w["on"]) { tape.stopRecording(); return done(); }
         if (! engine.isRunning()) return fail ("The sound card isn't running. Look in Setup.");
         std::vector<Tape::Track> t;
-        for (auto& n : engine.graph().inputs) if (n.strip->in >= 0) t.push_back ({ n.strip->id, n.strip->name, n.strip->in, n.strip->stereo });
-        return said (tape.record (w["name"].toString().trim().substring (0, 40), t, engine.graph().main.strip->out, engine.rate()));
+        if (tapeInputs) for (auto& n : engine.graph().inputs) if (n.strip->in >= 0) t.push_back ({ n.strip->id, n.strip->name, n.strip->in, n.strip->stereo });
+        return said (tape.record (w["name"].toString().trim().substring (0, 40), t, tapeMain, engine.rate()));
     }
     if (what == "play")
     {
@@ -600,6 +600,34 @@ var Mixer::actAuto (const var& w)
     if (what == "stopPlay") { tape.stopPlaying(); return done(); }
     if (what == "seek") { tape.seek ((double) w["to"]); return done(); }
     if (what == "deleteTake") return said (tape.remove (id));
-    if (what == "showTakes") { juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("0.05 Studio Mix Live").revealToUser(); return good(); }
+    if (what == "taping")                                // what RECORD records, and where to
+    {
+        if (tape.recording()) return fail ("Stop recording first");
+        const bool in = w.hasProperty ("inputs") ? (bool) w["inputs"] : tapeInputs, main = w.hasProperty ("main") ? (bool) w["main"] : tapeMain;
+        if (! in && ! main) return fail ("It has to record something: the inputs, the main output or both");
+        if (w.hasProperty ("folder"))
+        {
+            const String f = w["folder"].toString().trim();
+            if (! juce::File::isAbsolutePath (f)) return fail ("Give the whole path, like D:\\Band recordings");
+            if (const auto e = tape.keepIn (juce::File (f)); e.isNotEmpty()) return fail (e);
+        }
+        { const juce::ScopedLock l (lock); tapeInputs = in; tapeMain = main; }
+        return done();
+    }
+    if (what == "pickTakes")                             // Windows' own window for picking a folder
+    {
+        if (tape.recording() || tape.playing()) return fail ("Stop it first");
+        picking = std::make_unique<juce::FileChooser> ("Where should recordings go?", tape.where(), "", true, false, juce::TopLevelWindow::getActiveTopLevelWindow());
+        picking->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [this] (const juce::FileChooser& c)
+        {
+            if (c.getResult() == juce::File()) return;
+            const auto e = tape.keepIn (c.getResult());
+            const juce::ScopedLock l (lock);
+            if (e.isNotEmpty()) note = e + ".";
+            dirty = true; ++rev;
+        });
+        return good();
+    }
+    if (what == "showTakes") { const auto f = tape.where(); if (! f.isDirectory() && f.createDirectory().failed()) return fail ("That folder isn't there"); f.revealToUser(); return good(); }
     return {};
 }

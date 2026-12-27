@@ -57,10 +57,27 @@ Slot::~Slot()
 {
     if (inst == nullptr) return;
     inst->removeListener (this);
+    if (fault == crashed && reduction) reduction->forget();
+    reduction = nullptr;
     if (fault == crashed) inst.release();    // closing a plugin that has crashed can take the program with it
 }
 
-void Slot::take (std::unique_ptr<juce::AudioPluginInstance> i) { inst = std::move (i); inst->addListener (this); }
+void Slot::take (std::unique_ptr<juce::AudioPluginInstance> i) 
+{
+    reduction = nullptr;
+    inst = std::move (i);
+    inst->addListener (this);
+    if (auto r = std::make_unique<Reduction> (*inst); r->known()) reduction = std::move (r);
+}
+
+void Slot::lookAtReduction (bool quiet)
+{
+    if (reduction == nullptr) return;
+    if (! active() || quiet) { less = 0; return; }       // CLA-76 stays where it was when the sound stops
+    struct Look { Reduction* r; float db; } look { reduction.get(), 0 };
+    if (guarded ([] (void* p) { auto& l = *(Look*) p; l.db = l.r->read(); }, &look)) less = look.db;
+    else { fault = crashed; changed = true; }
+}
 
 void Slot::audioProcessorParameterChanged (juce::AudioProcessor*, int which, float) { stale = true; moved = which; }
 
@@ -124,6 +141,7 @@ void Engine::prepare (double rate, int block)
     for (auto& b : fxBus) b.setSize (2, blockSize);
     mixBus.setSize (maxMixes, blockSize);
     soloBus.setSize (2, blockSize);
+    mainCopy.setSize (2, juce::jmax (blockSize, 8192));
     for (auto* n : mine->all())
     {
         n->strip->prepare (blockSize);
@@ -431,6 +449,17 @@ void Engine::chunk (const float* const* in, int numIn, float* const* out, int nu
         for (int c = 0; c < (isMain ? 2 : 1); ++c) s.inMeter.feed (c, peakOf (s.buf.getReadPointer (c), n), fall);
         runChain (node, n);
         const auto fader = s.fader.step (secs), mute = s.mute.step (secs), duck = s.duck.step (secs);
+        if (isMain && off + n <= mainCopy.getNumSamples())
+        {
+            for (int c = 0; c < 2; ++c)
+            {
+                mainCopy.copyFrom (c, off, s.buf, c, 0, n);
+                ramp (mainCopy.getWritePointer (c, off), n, dbGain (fader.from) * (1 - mute.from) * duck.from, dbGain (fader.to) * (1 - mute.to) * duck.to);
+            }
+            float* at[2] { mainCopy.getWritePointer (0, off), mainCopy.getWritePointer (1, off) };
+            AudioBuffer<float> part (at, 2, n);
+            holdUnder (part, 2, n, dbGain (s.ceiling.get()), sampleRate, copyLimit);
+        }
         for (int c = 0; c < (isMain ? 2 : 1); ++c)
             ramp (s.buf.getWritePointer (c), n, dbGain (fader.from) * (1 - mute.from) * duck.from * soundRamp.from,
                                                 dbGain (fader.to) * (1 - mute.to) * duck.to * soundRamp.to);

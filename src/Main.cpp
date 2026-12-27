@@ -2,6 +2,7 @@
 #include "Mcp.h"
 #include "Trial.h"
 #include "Startup.h"
+#include "Again.h"
 #include <juce_gui_extra/juce_gui_extra.h>
 #if JUCE_WINDOWS
  #include <windows.h>
@@ -95,7 +96,7 @@ public:
     const String getApplicationName() override { return "0.05 Studio Mix Live"; }
     const String getApplicationVersion() override { return APP_VERSION; }
     // the plugin check runs as a second copy, and so does the pretend one
-    bool moreThanOneInstanceAllowed() override { const auto a = getCommandLineParameters(); return a.contains ("--scan-one") || a.contains ("--try-one") || a.contains ("--data") || a.contains ("--mcp") || a.contains ("--claude-") || a.contains ("--start-with-windows"); }
+    bool moreThanOneInstanceAllowed() override { const auto a = getCommandLineParameters(); return a.contains ("--scan-one") || a.contains ("--try-one") || a.contains ("--data") || a.contains ("--mcp") || a.contains ("--watch") || a.contains ("--claude-") || a.contains ("--start-with-windows"); }
     void anotherInstanceStarted (const String&) override { if (window) window->toFront (true); }
 
     void initialise (const String&) override
@@ -120,20 +121,31 @@ public:
         if (a.contains ("--claude-setup") || a.contains ("--claude-remove")) { setApplicationReturnValue (mcp::setUp (a.contains ("--claude-remove"))); quit(); return; }
         if (a.contains ("--mcp")) { setApplicationReturnValue (mcp::run (folder, after ("--port").getIntValue())); quit(); return; }
         if (a.contains ("--start-with-windows")) { setApplicationReturnValue (startup::set (after ("--start-with-windows") == "on") ? 0 : 1); quit(); return; }
+        if (a.contains ("--watch"))
+        {
+            const int pid = after ("--watch").getIntValue();
+            watcher = std::make_unique<juce::ThreadPool> (1);
+            watcher->addJob ([pid, folder] { Again::watch (pid, folder); juce::MessageManager::callAsync ([] { if (auto* app = getInstance()) app->quit(); }); });
+            return;
+        }
         folder.createDirectory();
         juce::Process::setPriority (juce::Process::HighPriority);
         mixer = std::make_unique<Mixer> (folder, pretend, after ("--plugins"));
+        if (a.contains ("--reopen") || (! pretend && after ("--data").isEmpty())) again = std::make_unique<Again> (*mixer, folder);
         const auto web = after ("--web");
         const auto port = after ("--port");
         server = std::make_unique<Server> (*mixer, folder, port.isEmpty() ? 8775 : port.getIntValue(), web.isEmpty() ? File() : File::getCurrentWorkingDirectory().getChildFile (web), after ("--desk192").getIntValue());
         folder.getChildFile ("port.txt").replaceWithText (String (server->port()));
+        if (again && a.contains ("--after-crash")) again->comeBack();
         if (! a.contains ("--no-window")) window = std::make_unique<MainWindow> (*mixer, *server, folder);
     }
     void systemRequestedQuit() override { quit(); }
-    void shutdown() override { window = nullptr; server = nullptr; mixer = nullptr; }
+    void shutdown() override { watcher = nullptr; if (again) again->closing(); window = nullptr; server = nullptr; again = nullptr; mixer = nullptr; }
 
 private:
+    std::unique_ptr<juce::ThreadPool> watcher;
     std::unique_ptr<Mixer> mixer;
+    std::unique_ptr<Again> again;
     std::unique_ptr<Server> server;
     std::unique_ptr<MainWindow> window;
 };

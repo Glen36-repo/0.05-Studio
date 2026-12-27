@@ -1,4 +1,4 @@
-# Two fixes to JUCE for Waves plugins, put in as it's downloaded. Run from JUCE's folder. Doing it twice is harmless.
+# Two fixes to JUCE for Waves plugins, and one way in, put in as it's downloaded. Run from JUCE's folder. Doing it twice is harmless.
 #
 # 1. WaveShell holds every Waves plugin, and newer ones list them in a different order once told which program they're in.
 #    JUCE before 9.0.2 found a plugin's place in the list first and told it second, so it opened the wrong entry.
@@ -7,6 +7,7 @@
 #    the plugin again and leaks 14 of the 10,000 graphics objects Windows allows a program. JUCE asks 2,080 times. After that
 #    nothing can draw, and the next plugin's window can take the program down (Glen's studio PC, 26/12/2026). The plugin's
 #    controller, which is where the VST3 rules put this, answers properly. Keep this one when JUCE is updated.
+# 3. A way to reach a plugin's controller, to ask how far it's turning the sound down (src/Reduction.cpp). Keep this one too.
 set(F modules/juce_audio_processors/format_types/juce_VST3PluginFormat.cpp)
 file(READ ${F} T)
 string(REPLACE "\r" "" T "${T}")
@@ -53,5 +54,19 @@ swap("        if (midiMapping == nullptr)         midiMapping.loadFrom (editCont
      "        if (midiMapping == nullptr)         midiMapping.loadFrom (holder->component.get());
         if (VSTComSmartPtr<FUnknown> self; self.loadFrom (holder->component.get()) && (void*) midiMapping.get() == (void*) self.get())
             midiMapping = nullptr;
+")
+swap("            Vst::IComponent* getIComponentPtr() const noexcept override   { return instance->holder->component.get(); }
+"
+     "            Vst::IComponent* getIComponentPtr() const noexcept override   { return instance->holder->component.get(); }
+            void* getControllerPtr() const noexcept override              { return instance->editController.get(); }
+")
+file(WRITE ${F} "${T}")
+set(F modules/juce_audio_processors/utilities/juce_ExtensionsVisitor.h)
+file(READ ${F} T)
+string(REPLACE "\r" "" T "${T}")
+swap("        virtual Steinberg::Vst::IComponent* getIComponentPtr() const noexcept = 0;
+"
+     "        virtual Steinberg::Vst::IComponent* getIComponentPtr() const noexcept = 0;
+        virtual void* getControllerPtr() const noexcept { return nullptr; }     // a Steinberg::Vst::IEditController*
 ")
 file(WRITE ${F} "${T}")

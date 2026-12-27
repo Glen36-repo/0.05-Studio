@@ -20,10 +20,13 @@ Bring the faders up roughly, then AUTO > START and play. It listens to each part
 Monitors > Phones, then each person scans their own code on the same Wi-Fi. A phone can only change its own monitor. The installer lets it through Windows Firewall, for the local network only.
 
 ## Recordings
-Kept in Music, 0.05 Studio Mix Live, a folder for each. The band's mics are off while one plays back, and AUTO works on it too.
+Every input, the main output, or both: pick on Record. Kept in Music, 0.05 Studio Mix Live, a folder for each, until you pick another folder there. The band's mics are off while one plays back, and AUTO works on it too.
 
 ## Speakers
 Setup takes the address of a Home Assistant webhook, like `http://homeassistant.local:8123/api/webhook/...`. On and Off then show at the top of the screen. It sends `{"speakers": "on"}` or `{"speakers": "off"}`, and an automation in Home Assistant does the switching.
+
+## If it crashes
+It opens again by itself with the last mix, and the sound fades back in if it was on. Twice within ten minutes and the sound stays off until you turn it on. Close it from its window and it stays closed.
 
 ## Claude
 Tick it in the installer, then restart Claude Desktop. Ask things like "turn Jamie's guitar down a bit in Stew's monitor" or "what's Pro-Q doing on my bass?". Claude can't hear: it goes by levels, names and numbers, and what you tell it. It can change everything, the sound and output limits included. Setup has a switch to make it look only, and Lock stops it too.

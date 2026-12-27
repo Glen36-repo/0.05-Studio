@@ -1,7 +1,7 @@
 // The sound: strips, plugin chains, mixes and limits. Knows nothing about files, screens or the sound card.
 // process() runs on the audio thread and never locks, waits or allocates. Everything else is called from the message thread.
 #pragma once
-#include <juce_audio_processors/juce_audio_processors.h>
+#include "Reduction.h"
 
 constexpr int maxMixes = 8, numFx = 2, maxInputs = 16, numGroups = 3;
 constexpr float offDb = -100.0f, topDb = 10.0f;
@@ -52,6 +52,9 @@ struct Slot : private juce::AudioProcessorListener
     juce::String id;
     juce::PluginDescription desc;
     std::unique_ptr<juce::AudioPluginInstance> inst;    // empty if it couldn't be loaded
+    std::unique_ptr<Reduction> reduction;                // empty if it doesn't say how far it turns down
+    std::atomic<float> less { 0 };                       // that, in dB, 0 or below
+    void lookAtReduction (bool quiet);                   // message thread. Quiet: nothing's coming in
     juce::String problem;                                // why it couldn't
     juce::MemoryBlock keptState;                         // its settings when they were last read
     std::atomic<bool> stale { true };                    // they've changed since
@@ -178,6 +181,7 @@ public:
     std::atomic<int> late { 0 };                         // blocks that took too long
     std::atomic<juce::int64> blocks { 0 };
     std::vector<std::unique_ptr<std::atomic<float>>> inputPeaks;
+    const float* const* mainMix (int n) const { return n <= mainCopy.getNumSamples() ? mainCopy.getArrayOfReadPointers() : nullptr; }    // audio thread, after process: Main as it goes out, whether the sound is on or not
     bool nextFrame (LevelFrame&);                        // message thread: false when there's no more
 
 private:
@@ -196,12 +200,12 @@ private:
     double sampleRate = 48000;
     int blockSize = 128;
     float fall = 1;
-    juce::AudioBuffer<float> fxBus[numFx], mixBus, soloBus;
+    juce::AudioBuffer<float> fxBus[numFx], mixBus, soloBus, mainCopy;
     Param::Ramp groupRamp[numGroups] {}, soundRamp {};
     double toneAt = 0, beat = 0;
     juce::int64 samples = 0;
     int toneLeft = 0, toneOut = -1, frameSamples = 0;
-    float soloLimit = 1.0f;
+    float soloLimit = 1.0f, copyLimit = 1.0f;
     juce::AbstractFifo fifo { 64 };
     LevelFrame frames[64];
 };

@@ -153,7 +153,7 @@ void Mixer::audioDeviceIOCallbackWithContext (const float* const* in, int ni, fl
     int heard = ni;
     const auto* const* from = tape.before (in, heard, n);
     engine.process (from, heard, out, no, n);
-    tape.after (in, ni, out, no, n);
+    tape.after (in, ni, engine.mainMix (n), n);
 }
 
 void Mixer::audioDeviceAboutToStart (juce::AudioIODevice* d)
@@ -259,6 +259,26 @@ void Mixer::mindCard (juce::uint32 now)
     ++rev;
 }
 
+//================================================================ after a crash
+var Mixer::asItIs()
+{
+    const juce::ScopedLock l (lock);
+    return obj ({ { "sound", soundIsOn() || soundBackBy != 0 }, { "locked", locked }, { "phones", phonePort != 0 } });
+}
+
+void Mixer::comeBack (const var& was, const String& crashedIn)
+{
+    if ((bool) was["phones"]) act (obj ({ { "do", "phones" }, { "on", true } }));
+    const bool twice = was["crashes"].size() > 1;
+    const juce::ScopedLock l (lock);
+    locked = (bool) was["locked"];
+    if ((bool) was["sound"]) soundBackBy = juce::jmax (1u, juce::Time::getMillisecondCounter() + 60000);
+    if (crashedOpening.isEmpty())
+        note = "The mixer crashed" + (crashedIn.isEmpty() ? String() : " in " + crashedIn) + " and opened again by itself. "
+             + (soundBackBy != 0 ? "The sound is fading back in." : twice ? "That's twice in a few minutes, so the sound is off until you turn it on." : "The sound was off, so it still is.");
+    ++rev;
+}
+
 void Mixer::timerCallback()
 {
     std::deque<Undo> old;               // a forgotten undo can hold the last of a removed plugin, which has to close on this thread
@@ -269,9 +289,15 @@ void Mixer::timerCallback()
     if (tape.problem.isNotEmpty()) { const juce::ScopedLock l (lock); note = tape.problem; tape.problem = {}; ++rev; }
     const auto now = juce::Time::getMillisecondCounter();
     mindCard (now);
+    if (soundBackBy != 0)
+    {
+        if (engine.isRunning() && engine.blocks > 20) { soundBackBy = 0; engine.sound.set (1, 4.0f); ++rev; }
+        else if ((juce::int32) (now - soundBackBy) > 0) { const juce::ScopedLock l (lock); soundBackBy = 0; note = "The mixer crashed and opened again, but the sound card isn't running, so the sound is off."; ++rev; }
+    }
     for (auto* n : const_cast<Graph&> (engine.graph()).all())
         for (auto& s : n->chain)
         {
+            s->lookAtReduction (juce::jmax (n->strip->inMeter.peak[0].load(), n->strip->inMeter.peak[1].load()) < 0.0003f);
             if (s->changed.exchange (false))
             {
                 if (s->working()) { s->latency = juce::jmax (0, s->inst->getLatencySamples()); s->measured = -1; }
@@ -594,7 +620,7 @@ var Mixer::stripVar (const Node& n, bool forFile)
     {
         plugs.add (obj ({ { "id", p->id }, { "name", p->desc.name }, { "maker", p->desc.manufacturerName }, { "kind", p->desc.category }, { "on", p->on.get() > 0.5f }, { "lane", n.split.on ? p->lane.load() : 0 },
                           { "fault", p->inst == nullptr ? p->problem : String (faults[p->fault.load()]) }, { "missing", p->inst == nullptr },
-                          { "ms", p->latency * ms }, { "measuredMs", p->measured < 0 ? var() : var (p->measured * ms) }, { "open", openIds.contains (p->id) } }));
+                          { "ms", p->latency * ms }, { "measuredMs", p->measured < 0 ? var() : var (p->measured * ms) }, { "open", openIds.contains (p->id) }, { "says", p->reduction != nullptr } }));
     }
     put (o, "plugins", plugs);
     put (o, "ms", total);
@@ -629,7 +655,8 @@ var Mixer::sessionVar()
         put (info, n.strip->id, obj ({ { "me", m.recipe.me }, { "own", m.recipe.mine }, { "singers", m.recipe.singers }, { "guitars", m.recipe.guitars }, { "low", m.recipe.low }, { "mine", mine }, { "key", m.key }, { "built", m.built } }));
     }
     return obj ({ { "version", 2 }, { "targets", targets }, { "ab", abs }, { "mixInfo", info }, { "nextId", nextId }, { "inputs", in }, { "fx", fx }, { "mixes", mix }, { "main", stripVar (g.main, true) }, { "groups", groups },
-                  { "soloOut", engine.soloOut.load() }, { "bpm", engine.bpm.load() }, { "scenes", scenes }, { "sceneNow", sceneNow }, { "chains", chains }, { "card", cardWant }, { "claude", claudeMay } });
+                  { "soloOut", engine.soloOut.load() }, { "bpm", engine.bpm.load() }, { "scenes", scenes }, { "sceneNow", sceneNow }, { "chains", chains }, { "card", cardWant }, { "claude", claudeMay },
+                  { "taping", obj ({ { "folder", tape.where().getFullPathName() }, { "inputs", tapeInputs }, { "main", tapeMain } }) } });
 }
 
 Mixer::StripPtr Mixer::stripFrom (const var& v, Strip::Kind kind, const String& id)
@@ -683,6 +710,11 @@ bool Mixer::load (const var& v)
     if (v["chains"].isArray()) { chains = v["chains"]; chains.getArray()->removeIf ([] (const var& c) { return ! c["plugins"].isArray(); }); }
     sceneNow = v["sceneNow"]; cardWant = v["card"];
     claudeMay = (bool) v.getProperty ("claude", true);
+    if (const var t = v["taping"]; t.isObject())
+    {
+        tapeInputs = (bool) t["inputs"]; tapeMain = (bool) t["main"] || ! tapeInputs;
+        if (const String f = t["folder"]; File::isAbsolutePath (f)) tape.startIn (File (f));
+    }
     if (v["targets"].isObject()) targets = v["targets"];
     if (auto* o = v["ab"].getDynamicObject()) for (auto& p : o->getProperties()) ab[p.name.toString()] = p.value;
     if (auto* o = v["mixInfo"].getDynamicObject())
@@ -738,7 +770,7 @@ var Mixer::state()
     return obj ({ { "rev", rev.load() }, { "version", APP_VERSION }, { "pretend", pretend }, { "sound", soundIsOn() }, { "inputs", in }, { "fx", fx }, { "mixes", mix }, { "main", stripVar (g.main, false) },
                   { "groups", groups }, { "scenes", sc }, { "sceneNow", sceneNow }, { "chains", ch }, { "card", c }, { "plugins", plugins.progress() }, { "bpm", engine.bpm.load() },
                   { "soloOut", engine.soloOut.load() }, { "undo", undos.empty() ? var() : var (undos.back().label) }, { "note", note },
-                  { "check", check ? var (true) : var() }, { "finds", finds.clone() }, { "tape", tape.toVar() }, { "phones", phonePort }, { "startsUp", startup::isOn() }, { "locked", locked }, { "claude", obj ({ { "may", claudeMay }, { "said", claudeSaid }, { "count", claudeCount } }) } });
+                  { "check", check ? var (true) : var() }, { "finds", finds.clone() }, { "tape", tape.toVar() }, { "taping", obj ({ { "folder", tape.where().getFullPathName() }, { "inputs", tapeInputs }, { "main", tapeMain } }) }, { "phones", phonePort }, { "startsUp", startup::isOn() }, { "locked", locked }, { "claude", obj ({ { "may", claudeMay }, { "said", claudeSaid }, { "count", claudeCount } }) } });
 }
 
 var Mixer::meters()
@@ -752,9 +784,11 @@ var Mixer::meters()
                        meterDb (s.outMeter.peak[0]), meterDb (s.stereo ? s.outMeter.peak[1].load() : s.outMeter.peak[0].load()), meterDb (s.limiting) };
         put (o, s.id, a);
     }
+    auto less = obj ({});                                // how far each compressor that says so is turning down
+    for (auto* n : const_cast<Graph&> (engine.graph()).all()) for (auto& s : n->chain) if (s->reduction && s->active()) put (less, s->id, std::round (s->less * 10) / 10);
     Array<var> ins;
     for (auto& p : engine.inputPeaks) ins.add (meterDb (*p));
-    return obj ({ { "rev", rev.load() }, { "sound", soundIsOn() }, { "running", engine.isRunning() }, { "load", std::round (engine.load * 1000) / 10 }, { "late", engine.late.load() }, { "strips", o }, { "ins", ins },
+    return obj ({ { "rev", rev.load() }, { "sound", soundIsOn() }, { "running", engine.isRunning() }, { "load", std::round (engine.load * 1000) / 10 }, { "late", engine.late.load() }, { "strips", o }, { "less", less }, { "ins", ins },
                   { "off", offTarget }, { "check", soundcheckVar() }, { "tape", tape.progress() } });
 }
 
@@ -857,6 +891,8 @@ var Mixer::act (const var& w)
     const auto name = [&] { return w["name"].toString().trim().substring (0, 18); };
 
     if (const auto a = actAuto (w); ! a.isVoid()) return a;
+    if (what == "stop" || what == "sound") soundBackBy = 0;
+    if (what == "crash" && pretend) { juce::Thread::launch ([] { juce::Thread::sleep (200); volatile int* nowhere = nullptr; *nowhere = 1; }); return good(); }      // for the tests
     if (what == "stop") { endSoundcheck ("STOP was pressed"); engine.sound.set (0, 0.05f); engine.tone = -2; ++rev; return good(); }
     if (what == "sound")
     {

@@ -1,7 +1,12 @@
 // Plugins for testing the mixer. "Test Kit" can behave badly on purpose: its first setting picks how.
 #include <juce_audio_processors/juce_audio_processors.h>
+#include <pluginterfaces/base/funknown.h>
 
-class TestPlugin : public juce::AudioProcessor, private juce::Timer
+// PreSonus's way for a compressor to say how far it's turning down. Written out again here, so the mixer's copy is checked against it.
+struct GainInfo : Steinberg::FUnknown { virtual double PLUGIN_API getGainReductionValueInDb() = 0; };
+static const Steinberg::TUID gainInfoId = INLINE_UID (0x8e3c292c, 0x95924f9d, 0xb2590b1e, 0x100e4198);
+
+class TestPlugin : public juce::AudioProcessor, private juce::Timer, private juce::VST3ClientExtensions, private GainInfo
 {
 public:
     enum Mode { gain, late, lateButQuietAboutIt, notNumbers, crash, blast };
@@ -45,6 +50,21 @@ public:
                 b.setSample (c, i, v);
             }
     }
+    // Test Kit's level under 1 counts as turning down. Test Stereo doesn't say.
+    juce::VST3ClientExtensions* getVST3ClientExtensions() override { return this; }
+    int32_t queryIEditController (const Steinberg::TUID id, void** out) override
+    {
+       #if ! TEST_Stereo
+        if (std::memcmp (id, gainInfoId, sizeof (Steinberg::TUID)) == 0) { *out = static_cast<GainInfo*> (this); return Steinberg::kResultOk; }
+       #endif
+        *out = nullptr;
+        return Steinberg::kNoInterface;
+    }
+    Steinberg::tresult PLUGIN_API queryInterface (const Steinberg::TUID, void** out) override { *out = nullptr; return Steinberg::kNoInterface; }
+    Steinberg::uint32 PLUGIN_API addRef() override { return 1; }
+    Steinberg::uint32 PLUGIN_API release() override { return 1; }
+    double PLUGIN_API getGainReductionValueInDb() override { return juce::jmin (0.0, (double) juce::Decibels::gainToDecibels (level->get())); }
+
     void tell() { setLatencySamples (mode->getIndex() == late ? 480 : 0); }
     juce::AudioProcessorEditor* createEditor() override { return new juce::GenericAudioProcessorEditor (*this); }
     bool hasEditor() const override { return true; }

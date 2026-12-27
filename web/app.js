@@ -209,10 +209,10 @@ const card = (p, i, back, on) => `<section class="card ${p.fault ? 'fault' : p.o
   <div class="row"><span class="soft">${i + 1}</span><span class="soft grow">${esc(p.maker)}</span>${toggle(p)}</div>
   ${p.fault ? `<div class="title">${esc(p.name)}</div>` : `<button class="title" data-window="${p.id}" title="Open its window">${esc(p.name)}</button>`}
   ${p.fault ? `<div class="amber grow">${esc(p.fault)}. ${p.missing ? 'Its settings are kept.' : 'The channel is running without it.'}</div>`
-    : `<div class="grow">${delayText(p)}${extraDelay(p) ? `<div class="amber">Measured ${ms(p.measuredMs)}. It doesn\u2019t say so.</div>` : ''}</div>`}${openOr(p)}
+    : `<div class="grow">${delayText(p)}${extraDelay(p) ? `<div class="amber">Measured ${ms(p.measuredMs)}. It doesn\u2019t say so.</div>` : ''}${p.says ? `<div class="soft" data-less="${p.id}"></div>` : ''}</div>`}${openOr(p)}
   <div class="row">${mover(p, back, on)}<button class="x end" data-do="removePlugin" data-id="${p.id}" aria-label="Remove ${esc(p.name)}">\u2715</button></div>
 </section>`;
-const laneRow = (p) => `<div class="lanerow ${p.fault ? 'fault' : p.on ? '' : 'off'}">${toggle(p)}<div class="grow"><b>${esc(p.name)}</b><br><span class="soft">${p.fault ? esc(p.fault) : delayText(p)}</span></div>${openOr(p).replace('class="open"', '').replace('<button', '<button class="small"').replace('Open plugin', 'Open')}${mover(p, true, true)}<button class="x" data-do="removePlugin" data-id="${p.id}" aria-label="Remove ${esc(p.name)}">\u2715</button></div>`;
+const laneRow = (p) => `<div class="lanerow ${p.fault ? 'fault' : p.on ? '' : 'off'}">${toggle(p)}<div class="grow"><b>${esc(p.name)}</b><br><span class="soft">${p.fault ? esc(p.fault) : delayText(p) + (p.says ? `. <span data-less="${p.id}"></span>` : '')}</span></div>${openOr(p).replace('class="open"', '').replace('<button', '<button class="small"').replace('Open plugin', 'Open')}${mover(p, true, true)}<button class="x" data-do="removePlugin" data-id="${p.id}" aria-label="Remove ${esc(p.name)}">\u2715</button></div>`;
 const addTo = (lane, text = 'Add<br>plugin') => `<button class="add" data-do="add" data-lane="${lane}">${text}</button>`;
 const splitHtml = (s) => { const f = s.split.freq, side = (n) => s.plugins.filter((p) => p.lane === n), room = s.plugins.length < 8;
   return `<section class="split" aria-label="Split"><div class="row"><b>Split in two</b><div class="seg"><button class="small" data-freq="0" aria-pressed="${!f}">Side by side</button><button class="small" data-freq="1" aria-pressed="${f}">By frequency</button></div><button class="small end" data-do="unsplit">Remove split</button></div>
@@ -242,7 +242,7 @@ const drawRack = () => {
         <div class="row soft"><span>Sound card ${ms(cardMs())}</span><span class="end">These plugins ${ms(s.ms)}${after ? ', main ' + ms(after) : ''}</span></div>
         <span class="soft">${isMix ? 'Add the singer\u2019s own channel delay to this. ' : ''}${sp ? 'In a split the slower side counts. ' : ''}Under 10 ms feels instant. Over 15 ms singers notice.</span>
         ${n && !isFx ? '<button data-do="measure">Check the real delay</button>' : ''}</section>
-      <section class="panel col"><h3>${isFx ? 'Setting up an FX return' : 'If a plugin goes wrong'}</h3><span class="soft">${isFx ? 'Set its plugins to fully wet, no dry. With no plugin on, this stays silent. Feed it with ' + esc(s.name) + ' on each channel\u2019s rack.' : 'It\u2019s switched off straight away and the channel carries on without it. A plugin that takes the whole program down can still stop the sound.'}</span></section>
+      <section class="panel col"><h3>${isFx ? 'Setting up an FX return' : 'If a plugin goes wrong'}</h3><span class="soft">${isFx ? 'Set its plugins to fully wet, no dry. With no plugin on, this stays silent. Feed it with ' + esc(s.name) + ' on each channel\u2019s rack.' : 'It\u2019s switched off straight away and the channel carries on without it. One that takes the whole program down stops the sound for a few seconds, until the mixer opens again by itself.'}</span></section>
     </div></div>`;
 };
 const inName = (s) => s.in < 0 ? 'not set' : s.stereo ? `${s.in + 1} and ${s.in + 2}` : s.in + 1;
@@ -305,10 +305,10 @@ const paintCheck = () => {
 //---------------------------------------------------------------- Recordings
 const drawTape = () => {
   const t = M?.tape ?? {}, list = S.tape;
-  return `<section class="panel col" style="width:380px;flex:none"><h2>Record</h2><span class="soft">Every input to its own file before any plugins, plus the main mix. Play it back later and work on the mix without the band.</span>
-    <div class="big" id="tclock">${clock(t.recording || t.playing ? t.at : 0)}</div><button class="${t.recording ? 'rec on' : 'rec'}" data-do="record">${t.recording ? 'STOP RECORDING' : 'RECORD'}</button><span class="soft">${S.inputs.filter((s) => s.in >= 0).length} inputs, 24 bit. About ${Math.round(S.inputs.reduce((n, s) => n + (s.in < 0 ? 0 : s.stereo ? 2 : 1), 2) * (S.card.rate || 48000) * 3 * 3600 / 1e9 * 10) / 10} GB an hour, kept in Music, 0.05 Studio Mix Live.</span>${S.pretend ? '' : '<button data-do="showTakes">Show the files</button>'}</section>
+  return `<section class="panel col" style="width:380px;flex:none"><h2>Record</h2><div class="row"><button class="grow ${S.taping.inputs ? 'on' : ''}" aria-pressed="${S.taping.inputs}" data-taping="inputs" ${t.recording ? 'disabled' : ''}>Every input</button><button class="grow ${S.taping.main ? 'on' : ''}" aria-pressed="${S.taping.main}" data-taping="main" ${t.recording ? 'disabled' : ''}>Main output</button></div><span class="soft">${S.taping.inputs ? 'Each input goes to its own file before any plugins, so you can play it back later and work on the mix without the band. ' : ''}${S.taping.main ? 'Main is one stereo file, as mixed, even with the sound off.' : ''}</span>
+    <div class="big" id="tclock">${clock(t.recording || t.playing ? t.at : 0)}</div><button class="${t.recording ? 'rec on' : 'rec'}" data-do="record">${t.recording ? 'STOP RECORDING' : 'RECORD'}</button><span class="soft">${[S.taping.inputs && `${S.inputs.filter((s) => s.in >= 0).length} inputs`, S.taping.main && 'the main output'].filter(Boolean).join(' and ')}, 24 bit. About ${Math.round(((S.taping.inputs ? S.inputs.reduce((n, s) => n + (s.in < 0 ? 0 : s.stereo ? 2 : 1), 0) : 0) + (S.taping.main ? 2 : 0)) * (S.card.rate || 48000) * 3 * 3600 / 1e9 * 10) / 10} GB an hour.</span><div><span class="soft">Saved in</span><br><b class="path">${esc(S.taping.folder)}</b></div><div class="row"><button class="grow" data-do="pickTakes" ${t.recording || t.playing ? 'disabled' : ''}>Change folder</button><button class="grow" data-do="showTakes">Show the files</button></div></section>
   <section class="panel grow col"><h2>Recordings</h2>${t.playing ? `<div class="playing"><div class="row"><b>Playing. The band\u2019s mics are off while this plays.</b><button class="end" data-do="stopPlay">Stop</button></div><input type="range" id="tseek" min="0" max="${Math.floor(t.length)}" value="${Math.floor(t.at)}" aria-label="Place in the recording"></div>` : ''}
-    <div class="scroll grow">${list.length ? list.map((x) => `<div class="take"><div class="grow"><b>${esc(x.name)}</b><br><span class="soft">${esc(x.when)}, ${clock(x.secs)}, ${x.mb < 1000 ? Math.round(x.mb) + ' MB' : (x.mb / 1000).toFixed(1) + ' GB'}${x.lost ? ', has gaps' : ''}</span></div><button data-do="play" data-id="${esc(x.id)}" ${t.recording || t.playing === x.id ? 'disabled' : ''}>${t.playing === x.id ? 'Playing' : 'Play'}</button><button class="x" data-do="deleteTake" data-id="${esc(x.id)}" aria-label="Delete ${esc(x.name)}">\u2715</button></div>`).join('') : '<span class="soft">None yet.</span>'}</div></section>`;
+    <div class="scroll grow">${list.length ? list.map((x) => `<div class="take"><div class="grow"><b>${esc(x.name)}</b><br><span class="soft">${esc(x.when)}, ${clock(x.secs)}, ${x.mb < 1000 ? Math.round(x.mb) + ' MB' : (x.mb / 1000).toFixed(1) + ' GB'}${x.onlyMain ? ', main output only' : ''}${x.lost ? ', has gaps' : ''}</span></div><button data-do="play" data-id="${esc(x.id)}" ${t.recording || x.onlyMain || t.playing === x.id ? 'disabled' : ''}>${t.playing === x.id ? 'Playing' : 'Play'}</button><button class="x" data-do="deleteTake" data-id="${esc(x.id)}" aria-label="Delete ${esc(x.name)}">\u2715</button></div>`).join('') : '<span class="soft">None yet.</span>'}</div></section>`;
 };
 
 //---------------------------------------------------------------- Scenes
@@ -393,6 +393,7 @@ const paint = () => {
   $$('[data-num]').forEach((el) => { const [id, n] = el.dataset.num.split(':'), v = M.strips[id]?.[n] ?? -100; el.textContent = v < -70 ? '\u2013' : db(v); });
   $$('[data-lev]').forEach((el) => { el.style.clipPath = `inset(0 ${100 - 100 * Math.max(0, Math.min(1, ((M.ins[el.dataset.lev] ?? -100) + 60) / 60))}% 0 0)`; });
   $$('[data-lim]').forEach((el) => { const v = M.strips[el.dataset.lim]?.[4] ?? 0; el.textContent = v < -0.3 ? `Held back ${Math.abs(v).toFixed(0)} dB` : ''; });
+  $$('[data-less]').forEach((el) => { const v = M.less?.[el.dataset.less] ?? 0; el.textContent = v < -0.05 ? `Turning down ${Math.abs(v).toFixed(1)} dB` : 'Not turning down'; });
   $$('[data-chip]').forEach((el) => {
     const s = byId(el.dataset.chip), m = M.strips[s?.id];
     if (!s || !m) return;
@@ -561,6 +562,7 @@ document.addEventListener('click', async (e) => {
   if (d.tick) { await act('editScene', { id: sceneId, ticks: [{ strip: d.tick, col: d.col, on: b.getAttribute('aria-pressed') !== 'true' }] }); return peek(); }
   if (d.glide) return act('editScene', { id: sceneId, glide: +d.glide });
   if (d.stereo) return act('edit', { id: d.stereo, stereo: b.getAttribute('aria-checked') !== 'true' });
+  if (d.taping) return act('taping', { [d.taping]: !S.taping[d.taping] });
   if (d.tone) return act('tone', { out: +d.tone });
   if (d.buffer) { if (S.sound && !await sure('Change the buffer?', 'The sound turns off while it changes. Turn it back on after.', 'Change it')) return; return act('card', { buffer: +d.buffer }); }
 });

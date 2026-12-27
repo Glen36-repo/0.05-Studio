@@ -42,7 +42,7 @@ static var onMessageThread (std::function<var()> f)
 }
 
 // Lock is for the whole mixer, not just the screen that pressed it. These still work.
-static bool worksWhenLocked (const String& what) { return juce::StringArray { "stop", "lock", "sound", "noted", "previewScene" }.contains (what); }
+static bool worksWhenLocked (const String& what) { return juce::StringArray { "stop", "lock", "sound", "noted", "previewScene", "crash" }.contains (what); }
 static const char* const lockedText = "The mixer is locked. Unlock it at the top right";
 
 Server::Server (Mixer& m, const juce::File& data, int port, juce::File folder, int port192) : mixer (m), desk (port192), speakers (data), real192 (port192 > 0 || ! (bool) m.state()["pretend"])
@@ -180,7 +180,8 @@ String Server::switchSpeakers (bool on)
 
 var Server::loudest (double secs)
 {
-    std::map<String, double> in, out;
+    std::map<String, double> in, out, most, total;       // the last two: how far each compressor turned down
+    int looks = 0;
     var last;
     for (int i = 0; i < (int) (secs * 20); ++i)
     {
@@ -192,6 +193,8 @@ var Server::loudest (double secs)
                 auto& a = in.try_emplace (k, -100.0).first->second; auto& b = out.try_emplace (k, -100.0).first->second;
                 a = juce::jmax (a, (double) v[0], (double) v[1]); b = juce::jmax (b, (double) v[2], (double) v[3]);
             }
+        ++looks;
+        if (auto* o = last["less"].getDynamicObject()) for (auto& [id, v] : o->getProperties()) { auto& m = most[id.toString()]; m = juce::jmin (m, (double) v); total[id.toString()] += (double) v; }
         juce::Thread::sleep (50);
     }
     const auto s = mixer.state();
@@ -208,6 +211,16 @@ var Server::loudest (double secs)
             o->setProperty ("name", x["name"]); o->setProperty ("what", String (kind) == "mixes" ? "monitor speaker" : String (kind) == "inputs" ? "channel" : String (kind) == "fx" ? "FX return" : "main");
             o->setProperty ("in_dbfs", in[id]); o->setProperty ("after_plugins_dbfs", out[id]);
             if (const auto off = last["off"][juce::Identifier (id)]; ! off.isVoid()) o->setProperty ("db_from_target", off);
+            juce::Array<var> less;
+            if (auto* plugs = x["plugins"].getArray())
+                for (auto& p : *plugs)
+                    if (const String pid = p["id"]; most.count (pid) > 0)
+                    {
+                        auto* c = new juce::DynamicObject();
+                        c->setProperty ("plugin", p["name"]); c->setProperty ("id", pid); c->setProperty ("most_db", most[pid]); c->setProperty ("average_db", std::round (10 * total[pid] / looks) / 10);
+                        less.add (var (c));
+                    }
+            if (! less.isEmpty()) o->setProperty ("gain_reduction", less);
             list.add (var (o));
         }
     }

@@ -1,5 +1,12 @@
 # Changes
 
+## 0.7.0
+Glen's picks, 27/12/2026.
+- **It opens again by itself after a crash**, with the last mix. If the sound was on it fades back in over 4 seconds, once the sound card is running. If it crashes again within ten minutes it comes back with the sound off, and after the fourth it stays closed. Opening it yourself, or with Windows, still starts with the sound off. A recording that was running is kept but doesn't carry on. It can't help if the program freezes rather than closes. `crash.txt` beside the saved mix says when and in which file it crashed.
+- **Pick where recordings go**: Change folder, on Record. Ones already made stay where they were. If that drive isn't plugged in, it says so instead of recording somewhere else.
+- **Record the inputs, the main output, or both.** The main output is recorded as mixed, with its fader and limit, even with the sound off, and without solo or the test tone.
+- **Compressors show how far they're turning down**, in the Rack, and Claude can read it over a few seconds. Pro-C 2, CLA-76, C4 and Renaissance Compressor say so. C4's number is bigger than what really comes off.
+
 ## 0.6.1
 - Claude can find the Studio 192's own mixer after Universal Control restarts. Its address had changed, and 0.6.0 only tried the old one. It looks over one connection, because PreSonus's service is slow when there are several.
 
