@@ -96,20 +96,21 @@ def main():
     assert r["ok"], r
     seen = []
 
-    def gone():
-        try:
+    def updated():
+        if installed() == "99.0.0":                         # written once the old one has closed and been replaced
+            return True
+        try:                                                # it can close and open again between two looks
             u = call("/api/state")["update"]
         except OSError:
-            return True
+            return False
         if [u["state"], u["text"]] not in seen:
             seen.append([u["state"], u["text"]])
-            print(seen[-1])
+            print(seen[-1], flush=True)
         if u["text"].startswith("Not updated"):
             raise SystemExit(u["text"])
         return False
 
-    wait("the mixer to close", gone)
-    wait("the new version to be installed", lambda: installed() == "99.0.0")
+    wait("the new version to be installed", updated)
     wait("the mixer to open again", lambda: call("/api/state")["update"]["on"])
     time.sleep(4)
     s = call("/api/state")
