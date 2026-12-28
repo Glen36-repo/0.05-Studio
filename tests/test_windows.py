@@ -227,11 +227,11 @@ def test_a_plugins_window_shows_over_the_mixer_in_a_browser(app):  # noqa: F811
 
 def test_hears_what_windows_is_playing(real, tmp_path):
     """The build machine may have no sound output at all. Then it has to say so, and carry on."""
-    import math, struct, wave, winsound
+    import math, struct, warnings, wave, winsound
     pc = real.ok("addChannel", name="PC", pc=True)["id"]
     assert real.wait(lambda: any(real.state()["pc"].values()), 8)
     said = real.state()["pc"]
-    print("PC sound:", said)
+    warnings.warn(f"PC sound: {said}")                      # so the build log says which it was
     if said["problem"]:
         assert "Windows" in said["problem"] and real.meters()["running"]
     else:
