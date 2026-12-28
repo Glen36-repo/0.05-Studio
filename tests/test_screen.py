@@ -96,6 +96,21 @@ def test_lock_stops_everything_but_stop(app, page):  # noqa: F811
     assert app.wait(lambda: not app.state()["sound"])
 
 
+def test_a_level_box_can_be_cancelled_while_its_empty(app, page):  # noqa: F811
+    app.set(ch1__fader=-100)
+    page.wait_for_function("document.querySelector('[data-db=\"ch1/fader\"]').textContent.includes('Off')")
+    for way in (lambda: page.click("dialog button:text-is('Cancel')"), lambda: page.keyboard.press("Escape")):
+        page.click('[data-type="ch1/fader"]')
+        assert page.input_value("dialog input") == ""
+        way()
+        page.wait_for_selector("dialog", state="hidden", timeout=3000)
+    assert app.strip("ch1")["fader"] == -100
+    page.click('[data-type="ch1/fader"]')
+    page.fill("dialog input", "-6")
+    page.click("dialog .go")
+    assert app.wait(lambda: app.strip("ch1")["fader"] == -6)
+
+
 def test_add_a_plugin_save_and_switch_scenes(app, page):  # noqa: F811
     page.click('.name[data-rack="ch1"]')
     page.click("[data-do=add]")

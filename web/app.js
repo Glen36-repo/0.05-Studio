@@ -552,7 +552,7 @@ const ask = (html) => new Promise((done) => {
   dialog.showModal();
   $('input,select', dialog)?.select?.();
 });
-const buttons = (t) => `<div class="row"><button value="ok" class="go end">${t}</button><button value="">Cancel</button></div>`;
+const buttons = (t) => `<div class="row"><button value="ok" class="go end">${t}</button><button value="" formnovalidate>Cancel</button></div>`;
 const askName = async (title, was = '', t = 'Save') => (await ask(`<h2>${esc(title)}</h2><input type="text" name="name" maxlength="18" value="${esc(was)}" required aria-label="Name">${buttons(t)}`))?.name.trim();
 const choose = async (title, list, t) => list.length ? (await ask(`<h2>${esc(title)}</h2><select name="to" aria-label="${esc(title)}">${list.map(([v, n]) => option(v, n)).join('')}</select>${buttons(t)}`))?.to : null;
 const sure = (title, text, t) => ask(`<h2>${esc(title)}</h2><p>${esc(text)}</p>${buttons(t)}`);
