@@ -7,6 +7,7 @@
 #include "Tape.h"
 #include "Which.h"
 #include "Pc.h"
+#include "PcSound.h"
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <array>
@@ -63,6 +64,7 @@ private:
     juce::String openCard (const juce::var& want);
     juce::String sharesOut (const Strip&, int out, bool stereo);          // host: who already goes back on those channels
     void lookAtCard();
+    void mindPcSound();                                  // only listens to Windows while a channel wants it
     void mindCard (juce::uint32 now);                    // looks for a card that was off or has gone
 
     void timerCallback() override;
@@ -174,6 +176,8 @@ private:
     juce::CriticalSection lock;                          // the graph's shape, names, scenes, undo
     Engine engine;
     Plugins plugins;
+    PcSound pcSound;
+    int pcSeen = 0;
     std::unique_ptr<juce::AudioDeviceManager> card;
     juce::String cardProblem;
     juce::var scenes, chains, cardWant, cardNow;

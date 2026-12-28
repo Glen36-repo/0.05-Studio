@@ -223,3 +223,26 @@ def test_a_plugins_window_shows_over_the_mixer_in_a_browser(app):  # noqa: F811
         assert can_be_seen(), windows()
         b.close()
     app.ok("removePlugin", id=r["slot"])
+
+
+def test_hears_what_windows_is_playing(real, tmp_path):
+    """The build machine may have no sound output at all. Then it has to say so, and carry on."""
+    import math, struct, warnings, wave, winsound
+    pc = real.ok("addChannel", name="PC", pc=True)["id"]
+    assert real.wait(lambda: any(real.state()["pc"].values()), 8)
+    said = real.state()["pc"]
+    warnings.warn(f"PC sound: {said}")                      # so the build log says which it was
+    if said["problem"]:
+        assert "Windows" in said["problem"] and real.meters()["running"]
+    else:
+        with wave.open(str(tmp_path / "tone.wav"), "wb") as w:
+            w.setnchannels(2); w.setsampwidth(2); w.setframerate(44100)
+            w.writeframes(b"".join(struct.pack("<hh", v, v) for v in (int(8000 * math.sin(i * 0.0627)) for i in range(44100))))
+        winsound.PlaySound(str(tmp_path / "tone.wav"), winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_LOOP)
+        try:
+            assert real.wait(lambda: real.meters()["pc"] > -20, 8)
+        finally:
+            winsound.PlaySound(None, 0)
+        assert real.wait(lambda: real.meters()["pc"] < -80, 8)
+    real.ok("remove", id=pc)
+    assert real.wait(lambda: real.state()["pc"] == {"from": "", "problem": ""}, 8)

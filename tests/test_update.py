@@ -150,6 +150,10 @@ def test_each_program_only_sees_its_own_releases(mixer, github, tmp_path):
     try:
         host.ok("updateCheck")
         assert host.state()["update"]["found"] == "99.2.0"
+        # whatever order GitHub lists them in
+        github.releases = [release(v, "host-v", "Plugin-Host") for v in ("0.0.1", "99.3.0", "99.10.0", "99.4.0")]
+        host.ok("updateCheck")
+        assert host.state()["update"]["found"] == "99.10.0"
         github.releases = [release("99.0.0")]
         host.ok("updateCheck")
         assert host.state()["update"]["found"] is None and mixer.state()["host"] is False

@@ -138,8 +138,8 @@ String Update::State::look()
         for (auto& a : *r["assets"].getArray())
             if (v.isNotEmpty() && v.containsOnly ("0123456789.") && a["name"].toString() == app::setup + v + ".exe")
             {
-                if (newer (v, APP_VERSION)) { version = v; name = a["name"]; url = a["url"]; digest = a["digest"]; }
-                return {};                               // they're newest first
+                // GitHub's order isn't promised, least of all between two programs' tags
+                if (newer (v, version.isEmpty() ? String (APP_VERSION) : version)) { version = v; name = a["name"]; url = a["url"]; digest = a["digest"]; }
             }
     }
     return {};

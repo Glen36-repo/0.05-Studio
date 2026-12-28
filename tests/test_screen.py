@@ -314,3 +314,20 @@ def test_tuning_a_speaker_from_the_screen(app, page):  # noqa: F811
     page.click("#sound")
     page.wait_for_selector("text=Turn the sound off first")
     assert page.locator("[data-do=tuneRing]").is_disabled()
+
+
+def test_pc_sound_in_setup(app, page):  # noqa: F811
+    (app.data / "pc-on").touch()
+    page.click("nav [data-view=Setup]")
+    page.click("[data-do=addPc]")
+    page.wait_for_selector("text=Pretend speakers")
+    assert page.locator("[data-do=addPc]").count() == 0         # one is enough
+    pc = app.state()["inputs"][-1]["id"]
+    assert page.locator(f'[data-edit="{pc}:in"]').input_value() == "100"
+    page.wait_for_function("parseFloat(document.querySelector('[data-lev=\"100\"]').style.clipPath.split(' ')[1]) < 50")
+    page.click("nav [data-view=Mix]")
+    assert page.locator(".strip .name", has_text="PC").count() == 1
+    page.click("nav [data-view=Setup]")
+    page.select_option(f'[data-edit="{pc}:in"]', "9")
+    assert app.wait(lambda: app.strip(pc)["in"] == 9)
+    page.wait_for_selector("[data-do=addPc]")
