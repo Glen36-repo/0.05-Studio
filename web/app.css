@@ -116,7 +116,7 @@ nav button { padding: 0 13px; } #autobtn { background: linear-gradient(#ffdf6b, 
 .key { gap: 20px; font-size: 13px; } .key span::before { content: ""; display: inline-block; width: 22px; border-top: 3px solid var(--hot); vertical-align: middle; margin-right: 8px; } .key .was::before { border-color: #ff8a80; } .key .want::before { border-top: 3px dashed #8f8fa2; } .key .checked::before { border-color: #7ab8ff; }
 .key .soft::before { display: none; } .prompt .lev2 i { background: var(--bg); } .prompt .lev2 { background: #0003; }
 .waiting { padding: 12px; border-radius: 8px; background: #2a2612; border: 1px solid #5a4c18; } .bands { table-layout: fixed; } .bands th:first-child { width: 32px; } .bands th:nth-child(6) { width: 70px; } .bands th:last-child { width: 48px; } .bands input { width: 100%; min-height: 38px; } .big.small { font-size: 40px; margin: 0; text-align: left; }
-@container strip (max-width: 106px) { .pan.round span { display: none; } .mini { padding: 6px 7px 0; font-size: 10px; } .mini b { font-size: 10px; } .strip > .name { font-size: 12px; } }
+@container strip (max-width: 106px) { .pan.round span { display: none; } .pan.round svg { margin-right: 20px; } .mini { padding: 6px 7px 0; font-size: 10px; } .mini b { font-size: 10px; } .strip > .name { font-size: 12px; } }
 aside .row > button.grow { padding: 0 6px; white-space: nowrap; }
 /* a short window: the plugin list scrolls, so the mutes and names stay in sight */
 @media (max-height: 760px) { .plugs { height: 70px; overflow-y: auto; } .strip .mini { display: none; } .strip .fader { min-height: 76px; margin: 27px 7px 25px; } .pan.round { margin: 0; } .chip { margin: 3px 7px; } .ms button { min-height: 34px; } .outs { overflow-y: auto; } .outs .set { flex: 1 0 230px; } }
