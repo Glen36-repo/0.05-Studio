@@ -16,6 +16,9 @@ The sound is always off when it opens. STOP turns it off straight away.
 ## AUTO
 Bring the faders up roughly, then AUTO > START and play. It listens to each part after its plugins and slowly corrects the faders, 6 dB at most, and the monitor mixes while you play. It locks once the mix has settled. Step by step calls people up one at a time instead. Undo puts everything back. Learn saves the mix you have, monitors too, for the scene you're in. What it learned is on the same screen, for the PA and each monitor, and you can touch any of it up. A monitor that hasn't been learned is built from its Auto recipe.
 
+## Spotify and other PC sound
+While the mixer is open, the Studio 192 takes no other sound from the PC. Setup > Inputs > **Add PC sound** puts whatever Windows is playing on its own channel, with a fader, mute and monitor sends. Its fader starts down, and like everything else it's only heard with the sound on. It takes the sound going to Windows' main output, so an app set to an output of its own isn't in it. AUTO and Learn leave it alone, and it's only recorded as part of the main output.
+
 ## Tune
 Turn the sound off, plug a measuring mic into a spare input with 48V on, and pick that input on Tune. Pick a speaker, put the mic where people listen, and Measure. Do three or four spots, look over the EQ it suggests, then Use it. **Find ringing** needs no extra mic: leave the singers' mics on their stands, switched on. Before the sound goes back on, turn 48V off and plug back in whatever the mic replaced.
 

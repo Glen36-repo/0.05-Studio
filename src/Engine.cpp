@@ -212,11 +212,12 @@ juce::Optional<juce::AudioPlayHead::PositionInfo> Engine::getPosition() const
     return p;
 }
 
-void Engine::process (const float* const* in, int numIn, float* const* out, int numOut, int n)
+void Engine::process (const float* const* in, int numIn, float* const* out, int numOut, int n, const float* const* pc)
 {
     const juce::ScopedNoDenormals noDenormals;
     const auto start = juce::Time::getHighResolutionTicks();
     running = true;
+    pcNow = pc;
     for (int c = 0; c < numOut; ++c) if (out[c] != nullptr) juce::FloatVectorOperations::clear (out[c], n);
     for (int off = 0; off < n; off += blockSize) chunk (in, numIn, out, numOut, off, juce::jmin (blockSize, n - off));
 
@@ -415,6 +416,7 @@ void Engine::chunk (const float* const* in, int numIn, float* const* out, int nu
     soundRamp = sound.step (secs);
     for (int c = 0; c < juce::jmin (numIn, (int) inputPeaks.size()); ++c)
         if (in[c] != nullptr) { auto& p = *inputPeaks[(size_t) c]; p = juce::jmax (peakOf (in[c] + off, n), p.load() * fall); }
+    pcPeak = juce::jmax (pcNow != nullptr ? juce::jmax (peakOf (pcNow[0] + off, n), peakOf (pcNow[1] + off, n)) : 0.0f, pcPeak.load() * fall);
 
     // One channel or FX return, out of its chain and into everything that hears it.
     auto feed = [&] (Strip& s)
@@ -462,6 +464,7 @@ void Engine::chunk (const float* const* in, int numIn, float* const* out, int nu
             const int from = first < 0 ? -1 : first + (s.stereo ? c : 0);
             float* d = s.buf.getWritePointer (c);
             if (from >= 0 && from < numIn && in[from] != nullptr) juce::FloatVectorOperations::copy (d, in[from] + off, n);
+            else if (from >= pcIn && from < pcIn + 2 && pcNow != nullptr) juce::FloatVectorOperations::copy (d, pcNow[from - pcIn] + off, n);
             else juce::FloatVectorOperations::clear (d, n);
             if (! std::isfinite (peakOf (d, n))) juce::FloatVectorOperations::clear (d, n);
             if (c == 0 || s.stereo) s.rawPeak = juce::jmax (s.rawPeak, peakOf (d, n));
@@ -484,7 +487,7 @@ void Engine::chunk (const float* const* in, int numIn, float* const* out, int nu
         for (auto& node : g.inputs)
         {
             auto& s = *node.strip;
-            if (fr && fr->count < maxInputs)
+            if (fr && fr->count < maxInputs && ! s.fromPc())
             {
                 fr->num[fr->count] = s.num;
                 fr->db[fr->count] = (float) (10 * std::log10 (s.energy / frameSamples + 1e-12));

@@ -8,8 +8,17 @@
 - A light on each plugin shows if it's on.
 - In a short window the mutes and names stay in sight, and the plugin list scrolls.
 - The program brings its own lettering (Inter and JetBrains Mono), so it looks the same on every PC.
-- Updates always pick the highest version, whatever order GitHub lists them in.
 - Nothing about the sound has changed. The phone page looks the same as before.
+
+## 0.12.0
+**PC sound: Spotify and anything else Windows plays, on its own channel** (Glen, 28/12/2026).
+- While the mixer is open the Studio 192 takes no other sound from the PC, so Spotify was silent. Setup > Inputs > Add PC sound gives it a stereo channel with a fader, mute, plugins, and a send to each monitor.
+- Its fader and sends start off, and it's only heard with the sound on.
+- It follows whichever output Windows is using. An app set to an output of its own isn't in it.
+- AUTO, Learn and Analyse leave it alone. Recording every input leaves it out, and recording the main output has it in.
+- It needs an ASIO sound card. On Windows' own drivers it would feed back, so there it stays silent and says so.
+- Not tried yet with Spotify on the real Studio 192.
+- Updates: it picks the highest version, whatever order GitHub lists them in.
 
 ## 0.11.0
 **A health bar along the top** (Glen, 28/12/2026), on every screen.

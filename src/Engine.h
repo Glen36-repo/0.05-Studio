@@ -6,6 +6,7 @@
 #include "Clock.h"
 
 constexpr int maxMixes = 8, numFx = 2, maxInputs = 16, numGroups = 3;
+constexpr int pcIn = 100;                              // an input number for the PC's own sound (PcSound), left then right. Past any sound card's
 constexpr float offDb = -100.0f, topDb = 10.0f;
 
 // A value the screen sets and the sound glides to, so nothing clicks.
@@ -151,6 +152,7 @@ struct Strip
     juce::String name;                                   // message thread only
     std::atomic<char> part { 'o' };                      // v vocals, g guitars, b bass, d drums, f FX, o other
     std::atomic<int> in { -1 }, out { -1 };              // first channel on the sound card, from 0; -1 is none
+    bool fromPc() const { return in >= pcIn; }           // music, not one of the band: nothing measures it or moves it
     std::atomic<bool> stereo;                            // takes or feeds two channels
     Param trim, fader { offDb }, pan, mute, solo, dry, send[maxMixes], fxSend[numFx], ceiling { -6.0f };
     Param duck { 1.0f };                                 // drops the strip for a moment while its chain changes
@@ -203,7 +205,7 @@ public:
     ~Engine() override;
 
     void prepare (double rate, int block);
-    void process (const float* const* in, int numIn, float* const* out, int numOut, int n);
+    void process (const float* const* in, int numIn, float* const* out, int numOut, int n, const float* const* pc = nullptr);    // pc: the PC's own sound, if there is any
     void stopped() { running = false; }
 
     const Graph& graph() const { return *mine; }
@@ -229,6 +231,7 @@ public:
     void clearHealth() { late = 0; lostIn = 0; lostOut = 0; peak = 0; }
     std::atomic<juce::int64> blocks { 0 };
     std::vector<std::unique_ptr<std::atomic<float>>> inputPeaks;
+    std::atomic<float> pcPeak { 0 };
     const float* const* mainMix (int n) const { return n <= mainCopy.getNumSamples() ? mainCopy.getArrayOfReadPointers() : nullptr; }    // audio thread, after process: Main as it goes out, whether the sound is on or not
     bool nextFrame (LevelFrame&);                        // message thread: false when there's no more
 
@@ -246,6 +249,7 @@ private:
     std::atomic<Graph*> live { nullptr };
     std::vector<std::pair<std::unique_ptr<Graph>, juce::int64>> old;
     std::atomic<bool> running { false };
+    const float* const* pcNow = nullptr;                 // audio thread, during process
     BlockClock clock;                                    // audio thread, or while nothing is running
     float worstNow = 0, worstBefore = 0; double worstFor = 0;     // timed
     double sampleRate = 48000;
