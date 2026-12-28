@@ -49,9 +49,11 @@ foreach ($x in $b, $a) {
 }
 Write-Host "Both open at once: Studio Mix Live $($a.s.version), Plugin Host $($b.s.version)"
 
+if (-not (Get-NetFirewallRule -DisplayName "0.05 Plugin Host" -ErrorAction SilentlyContinue)) { throw "no firewall rule for the tablet" }
 foreach ($exe in $mix, $rack) { if ((Start-Process $exe -ArgumentList "--start-with-windows", "on" -Wait -PassThru).ExitCode -ne 0) { throw "opening with Windows didn't turn on" } }
 if ((Get-ItemProperty $run)."0.05 Plugin Host" -ne ('"' + $rack + '"')) { throw "opening the Plugin Host with Windows is wrong" }
 Uninstall $rack
+if (Get-NetFirewallRule -DisplayName "0.05 Plugin Host" -ErrorAction SilentlyContinue) { throw "uninstall left the tablet's firewall rule" }
 if ((Get-ItemProperty $run)."0.05 Plugin Host") { throw "uninstall left the Plugin Host opening with Windows" }
 if ((Get-ItemProperty $run)."0.05 Studio Mix Live" -ne ('"' + $mix + '"') -or (Get-FileHash $mix).Hash -ne $before[0]) { throw "taking the Plugin Host out touched Studio Mix Live" }
 if (-not (Get-NetFirewallRule -DisplayName "0.05 Studio Mix Live" -ErrorAction SilentlyContinue)) { throw "taking the Plugin Host out took the phones' firewall rule" }

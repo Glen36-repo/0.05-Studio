@@ -1,5 +1,9 @@
 # Plugin Host changes
 
+## Next version
+- **The band's tablet can work the racks** (Glen, 28/12/2026). Turn on Tablet in Setup, press Add a tablet, and type the PIN on it. It's off until you do that, and only answers on your own network.
+- From the tablet: levels, mutes, big knobs, any plugin's settings, plugins on and off, A and B, dry, all dry, and Undo. It can't turn the sound on or off, add or take out plugins, or change limits and patching. Lock stops it.
+
 ## 0.3.1
 - Cancel works in the small windows while the box is empty. On a channel that was off, "Level in dB" asked for a number and wouldn't close (Glen, 28/12/2026).
 - Tap the light beside a plugin's name on Racks to switch it off or on. It keeps its place and its settings. The name still opens its window.

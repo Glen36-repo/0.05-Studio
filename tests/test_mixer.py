@@ -54,10 +54,10 @@ class App:
     def state(self): return self.call("/api/state")
     def meters(self): return self.call("/api/meters")
     def set(self, **k): return self.call("/api/set", [{"at": a.replace("__", "/"), "to": v} for a, v in k.items()])
-    def do(self, what, **k):
+    def do(self, what, /, **k):
         r = self.call("/api/do", {"do": what, **k})
         return r
-    def ok(self, what, **k):
+    def ok(self, what, /, **k):
         r = self.do(what, **k)
         assert r["ok"], r
         return r

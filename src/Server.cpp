@@ -46,7 +46,7 @@ static var onMessageThread (std::function<var()> f)
 static bool worksWhenLocked (const String& what) { return juce::StringArray { "stop", "lock", "sound", "noted", "clearLate", "previewScene", "tuneSee", "tuneStop", "crash" }.contains (what); }
 static const char* const lockedText = "The mixer is locked. Unlock it at the top right";
 
-Server::Server (Mixer& m, const juce::File& data, int port, juce::File folder, int port192) : mixer (m), desk (port192), speakers (data),
+Server::Server (Mixer& m, const juce::File& data, int port, juce::File folder, int port192, int tabletPort) : mixer (m), desk (port192), speakers (data),
     update (data, ! (bool) m.state()["pretend"], { [&m] { return m.whyNotClose(); }, [&m] (bool on) { m.aboutToClose (on); },
             [] { juce::MessageManager::callAsync ([] { if (auto* a = juce::JUCEApplicationBase::getInstance()) a->quit(); }); }, [&m] { m.changed(); } }), real192 (port192 > 0 || ! (bool) m.state()["pretend"])
 {
@@ -65,7 +65,7 @@ Server::Server (Mixer& m, const juce::File& data, int port, juce::File folder, i
     http.set_keep_alive_max_count (100000);
     http.set_tcp_nodelay (true);
 
-    http.Get ("/api/state", [this] (auto&, auto& r) { auto s = mixer.state(); s.getDynamicObject()->setProperty ("screens", screens.load()); s.getDynamicObject()->setProperty ("inWindow", windowed.load()); s.getDynamicObject()->setProperty ("speakers", speakers.toVar()); s.getDynamicObject()->setProperty ("update", update.toVar()); auto a = addresses(); if ((bool) s["pretend"]) a.append ("127.0.0.1"); s.getDynamicObject()->setProperty ("addresses", a); json (r, s); });
+    http.Get ("/api/state", [this] (auto&, auto& r) { auto s = mixer.state(); s.getDynamicObject()->setProperty ("screens", screens.load()); s.getDynamicObject()->setProperty ("inWindow", windowed.load()); s.getDynamicObject()->setProperty ("speakers", speakers.toVar()); s.getDynamicObject()->setProperty ("update", update.toVar()); if (tablet) s.getDynamicObject()->setProperty ("tablet", tablet->toVar()); auto a = addresses(); if ((bool) s["pretend"]) a.append ("127.0.0.1"); s.getDynamicObject()->setProperty ("addresses", a); json (r, s); });
     http.Get ("/api/meters", [this] (auto&, auto& r) { json (r, mixer.meters()); });
     http.Get ("/api/plugins", [this] (auto&, auto& r) { json (r, mixer.pluginList()); });
     http.Post ("/api/set", [this] (auto& q, auto& r)
@@ -78,6 +78,13 @@ Server::Server (Mixer& m, const juce::File& data, int port, juce::File folder, i
     {
         const var w = juce::JSON::parse (String::fromUTF8 (q.body.data(), (int) q.body.size()));
         if (w.isObject() && mixer.isLocked() && ! worksWhenLocked (w["do"].toString())) { json (r, Mixer::fail (lockedText)); return; }
+        if (tablet && w["do"].toString() == "tablet")
+        {
+            const auto e = tablet->act (w);
+            mixer.changed();
+            json (r, e.isEmpty() ? juce::JSON::parse ("{\"ok\":true}") : Mixer::fail (e));
+            return;
+        }
         if (const auto what = w["do"].toString(); (! mixer.host && (what == "speakers" || what == "speakersAt")) || what == "updateCheck" || what == "updateNow")    // waits on the network, so not on the message thread
         {
             const auto e = what == "speakers" ? switchSpeakers ((bool) w["on"]) : what == "speakersAt" ? speakers.use (w["address"])
@@ -154,6 +161,7 @@ Server::Server (Mixer& m, const juce::File& data, int port, juce::File folder, i
     mixer.phones = [this] (bool on) { return phones (on); };
     for (int p = port; p < port + 20 && at == 0; ++p) if (http.bind_to_port ("127.0.0.1", p)) at = p;
     if (at != 0) thread = std::thread ([this] { http.listen_after_bind(); });
+    if (mixer.host) tablet = std::make_unique<Tablet> (mixer, data, tabletPort, onMessageThread);
 }
 
 // Speakers thump if they're switched with sound going through them: they come on to silence, and go off after a fade.
@@ -236,7 +244,7 @@ var Server::loudest (double secs)
     return var (a);
 }
 
-Server::~Server() { closing = true; mixer.phones = nullptr; phones (false); http.stop(); if (thread.joinable()) thread.join(); }
+Server::~Server() { closing = true; tablet.reset(); mixer.phones = nullptr; phones (false); http.stop(); if (thread.joinable()) thread.join(); }
 
 // Serves one page and one address, and nothing works without a mix's own key. Off until Glen turns it on.
 int Server::phones (bool on)

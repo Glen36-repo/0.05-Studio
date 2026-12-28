@@ -138,7 +138,7 @@ public:
         if (a.contains ("--reopen") || (! pretend && after ("--data").isEmpty())) again = std::make_unique<Again> (*mixer, folder);
         const auto web = after ("--web");
         const auto port = after ("--port");
-        server = std::make_unique<Server> (*mixer, folder, port.isEmpty() ? app::port : port.getIntValue(), web.isEmpty() ? File() : File::getCurrentWorkingDirectory().getChildFile (web), after ("--desk192").getIntValue());
+        server = std::make_unique<Server> (*mixer, folder, port.isEmpty() ? app::port : port.getIntValue(), web.isEmpty() ? File() : File::getCurrentWorkingDirectory().getChildFile (web), after ("--desk192").getIntValue(), after ("--tablet-port").isEmpty() ? Tablet::port : after ("--tablet-port").getIntValue());
         folder.getChildFile ("port.txt").replaceWithText (String (server->port()));
         if (again && a.contains ("--after-crash")) again->comeBack();
         if (! a.contains ("--no-window")) window = std::make_unique<MainWindow> (*mixer, *server, folder);

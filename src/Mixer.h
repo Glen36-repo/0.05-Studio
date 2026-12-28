@@ -39,6 +39,11 @@ public:
     void changed() { ++rev; }                            // something the screen shows, kept elsewhere
     juce::var claude (const juce::var& request);         // {tool, with}, message thread (Claude.cpp). {ok, answer} or {ok, error}
 
+    // the tablet's plugin controls, message thread (Tablet.cpp)
+    juce::var plugSettings (const juce::var& w);         // {id, want: [index]}, or every setting without want
+    juce::var turnSetting (const juce::var& w);          // {id, index, to: 0 to 1, or by: presses}
+    std::pair<juce::String, juce::String> lastUndo() const;  // its label and what it was about
+
     // a phone sees and changes one monitor mix, the one its key belongs to
     juce::var phone (const juce::String& key);
     juce::String phoneSet (const juce::String& key, const juce::var& body);

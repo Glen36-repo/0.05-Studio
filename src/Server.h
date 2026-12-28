@@ -4,13 +4,14 @@
 #include "Desk192.h"
 #include "Speakers.h"
 #include "Update.h"
+#include "Tablet.h"
 #include <httplib.h>
 #include <thread>
 
 class Server
 {
 public:
-    Server (Mixer&, const juce::File& data, int port, juce::File webFolder, int port192 = 0);    // webFolder: serve the screen from here while working on it. port192: a made-up Studio 192, for tests
+    Server (Mixer&, const juce::File& data, int port, juce::File webFolder, int port192 = 0, int tabletPort = Tablet::port);    // webFolder: serve the screen from here while working on it. port192: a made-up Studio 192, for tests
     ~Server();
     int port() const { return at; }
     int inWindow() const { return windowed; }           // times the program's own window has shown the screen
@@ -22,6 +23,7 @@ private:
     Desk192 desk;
     Speakers speakers;
     Update update;
+    std::unique_ptr<Tablet> tablet;                      // the Plugin Host's only
     juce::CriticalSection switching;                     // one at a time
     bool real192;                                        // a pretend mixer never touches the real one
     httplib::Server http;

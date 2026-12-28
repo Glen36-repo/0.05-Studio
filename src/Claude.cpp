@@ -16,6 +16,39 @@ static String db (double v) { return v <= -99.5 ? String ("off") : (v > 0 ? "+" 
 // The settings worth showing: hosts also get thousands of MIDI ones that do nothing here.
 static bool worthShowing (const juce::AudioProcessorParameter& p) { return p.isAutomatable() && ! p.getName (60).startsWithIgnoreCase ("MIDI CC") && p.getName (60).isNotEmpty(); }
 
+var Mixer::plugSettings (const var& w)
+{
+    auto p = slot (w["id"].toString());
+    if (p == nullptr || ! p->working()) return fail ("That plugin isn't working");
+    auto& all = p->inst->getParameters();
+    Array<var> out;
+    auto add = [&] (juce::AudioProcessorParameter* q)
+    {
+        const int steps = q->isDiscrete() ? q->getNumSteps() : 0;
+        out.add (obj ({ { "index", q->getParameterIndex() }, { "name", q->getName (40) }, { "value", std::round (q->getValue() * 10000) / 10000 }, { "text", (q->getCurrentValueAsText() + " " + q->getLabel()).trim() }, { "steps", steps > 1 && steps < 200 ? steps : 0 } }));
+    };
+    if (auto* want = w["want"].getArray()) { for (auto& i : *want) if (auto* q = all[(int) i]; q != nullptr && out.size() < 24) add (q); }
+    else for (auto* q : all) if (worthShowing (*q) && out.size() < 500) add (q);
+    return obj ({ { "ok", true }, { "id", p->id }, { "plugin", p->desc.name }, { "settings", out } });
+}
+
+var Mixer::turnSetting (const var& w)
+{
+    auto p = slot (w["id"].toString());
+    if (p == nullptr || ! p->working()) return fail ("That plugin isn't working");
+    const int i = w["index"];
+    auto* q = p->inst->getParameters()[i];
+    if (q == nullptr || ! w["index"].isInt() || ! worthShowing (*q)) return fail ("No such setting");
+    const int steps = q->isDiscrete() ? q->getNumSteps() : 0;
+    const double to = w.hasProperty ("to") ? (double) w["to"] : q->getValue() + (double) w["by"] * (steps > 1 && steps < 200 ? 1.0 / (steps - 1) : 0.02);
+    if (! std::isfinite (to)) return fail ("Not a number");
+    const float was = q->getValue();
+    q->beginChangeGesture(); q->setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, (float) to)); q->endChangeGesture();
+    addUndo (p->desc.name + " " + q->getName (40), [this, id = p->id, i, was] { if (auto s = slot (id); s && s->working()) if (auto* x = s->inst->getParameters()[i]) x->setValueNotifyingHost (was); }, "tablet/" + p->id + "/" + String (i));
+    dirty = true; ++rev;
+    return obj ({ { "ok", true }, { "value", q->getValue() }, { "text", (q->getCurrentValueAsText() + " " + q->getLabel()).trim() } });
+}
+
 var Mixer::claude (const var& request)
 {
     const String tool = request["tool"];

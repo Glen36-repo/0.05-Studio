@@ -420,6 +420,12 @@ String Mixer::set (const var& changes, float glide)
     return {};
 }
 
+std::pair<String, String> Mixer::lastUndo() const
+{
+    const juce::ScopedLock l (lock);
+    return undos.empty() ? std::pair<String, String>() : std::pair (undos.back().label, undos.back().key);
+}
+
 // Moves of the same control close together are one undo.
 void Mixer::addUndo (const String& label, std::function<void()> back, const String& key)
 {

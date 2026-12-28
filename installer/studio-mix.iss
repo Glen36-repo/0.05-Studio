@@ -45,6 +45,8 @@ Name: "desktopicon"; Description: "Desktop shortcut"
 #ifndef Host
 Name: "claude"; Description: "Let Claude on this PC see and change the mix (Setup has a look only switch)"
 Name: "firewall"; Description: "Let the band's phones through Windows Firewall (this program only, local network only)"
+#else
+Name: "firewall"; Description: "Let the band's tablet through Windows Firewall (this program only, local network only)"
 #endif
 
 [Files]
@@ -74,6 +76,10 @@ Filename: "{tmp}\webview2.exe"; Parameters: "/silent /install"; StatusMsg: "Gett
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""{#Name}"""; Flags: runhidden; Tasks: firewall
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""{#Name}"" dir=in action=allow protocol=TCP localport=8776-8785 remoteip=localsubnet program=""{app}\{#Name}.exe"" enable=yes profile=any"; Flags: runhidden; StatusMsg: "Letting the band's phones through the firewall..."; Tasks: firewall
 Filename: "{app}\{#Name}.exe"; Parameters: "--claude-setup"; Flags: runhidden runasoriginaluser; StatusMsg: "Adding it to Claude..."; Tasks: claude
+#else
+; nothing listens there until the tablet is turned on in Setup
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""{#Name}"""; Flags: runhidden; Tasks: firewall
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""{#Name}"" dir=in action=allow protocol=TCP localport=8830 remoteip=localsubnet program=""{app}\{#Name}.exe"" enable=yes profile=any"; Flags: runhidden; StatusMsg: "Letting the band's tablet through the firewall..."; Tasks: firewall
 #endif
 Filename: "{app}\{#Name}.exe"; Description: "Open {#Name} now"; Flags: postinstall nowait skipifsilent
 ; after an update from inside the program
@@ -83,8 +89,8 @@ Filename: "{app}\{#Name}.exe"; Flags: nowait runasoriginaluser; Check: Updating
 Filename: "{app}\{#Name}.exe"; Parameters: "--start-with-windows off"; Flags: runhidden; RunOnceId: "startup"
 #ifndef Host
 Filename: "{app}\{#Name}.exe"; Parameters: "--claude-remove"; Flags: runhidden; RunOnceId: "claude"
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""{#Name}"""; Flags: runhidden; RunOnceId: "firewall"
 #endif
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""{#Name}"""; Flags: runhidden; RunOnceId: "firewall"
 
 [Code]
 { started by the program itself, see src/Update.h }

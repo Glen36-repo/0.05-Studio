@@ -1,7 +1,10 @@
 """The Plugin Host: a program of its own, with a pretend StudioLive 24R and the made-up band on it."""
-import json, os, time
+import json, os, time, urllib.error, urllib.request
 import pytest
 from test_mixer import HOST, App, scanned  # noqa: F401
+
+
+TABLET = int(os.environ.get("TABLET_TEST_PORT", 8839))
 
 
 @pytest.fixture
@@ -10,7 +13,7 @@ def host(tmp_path, scanned):  # noqa: F811
     data.mkdir()
     (data / "plugins.xml").write_text(scanned[0])
     os.symlink(scanned[1], tmp_path / "plugins", target_is_directory=True)
-    a = App(data, exe=HOST)
+    a = App(data, exe=HOST, extra=("--tablet-port", str(TABLET)))
     yield a
     a.kill()
 
@@ -90,6 +93,93 @@ def test_records_the_vocals_and_plays_them_back(host):
     host.ok("stopPlay")
 
 
+# ---------------------------------------------------------------- the tablet
+def ask(path, body=None, key="", **headers):
+    q = urllib.request.Request(f"http://127.0.0.1:{TABLET}/tablet/{path}", None if body is None else json.dumps(body).encode(),
+                               {"X-Studio": "1", **({"Authorization": f"Bearer {key}"} if key else {}), **headers})
+    try:
+        with urllib.request.urlopen(q, timeout=20) as r:
+            return r.status, json.load(r)
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()
+
+
+def add(host):
+    host.ok("tablet", what="on")
+    host.ok("tablet", what="pin")
+    return ask("pair", {"pin": host.state()["tablet"]["pin"], "name": "Lenovo"})[1]["key"]
+
+
+def test_the_tablet_needs_to_be_let_in(host):
+    with pytest.raises(OSError):                                       # nothing listens until it's turned on
+        ask("hello")
+    assert not host.do("tablet", what="pin")["ok"]
+    host.ok("tablet", what="on")
+    assert ask("hello")[1]["app"] == "plugin-host" and not ask("hello")[1]["known"]
+    for path in ("state", "meters", "nope"):
+        assert ask(path)[0] == 401, path
+    assert ask("pair", {"pin": "", "name": "x"})[0] == 401 and ask("do/dry", {"on": True})[0] == 401
+    key = add(host)
+    assert ask("state", key=key)[0] == 200 and not host.state()["tablet"]["pin"]
+    assert key not in (host.data / "tablet.json").read_text()
+    assert ask("state", key=key, Origin="http://evil.example")[0] == 403 and ask("state", key=key, Host="evil.example")[0] == 403
+    assert ask("do/dry", {"on": True}, key=key, **{"X-Studio": "0"})[0] == 403
+    host.kill()
+    host.start()                                                       # still on, and still knows it
+    assert ask("hello", key=key)[1]["known"]
+    host.ok("tablet", what="forget", id=host.state()["tablet"]["tablets"][0]["id"])
+    assert ask("state", key=key)[0] == 401
+    host.ok("tablet", what="off")
+    with pytest.raises(OSError):
+        ask("hello")
+
+
+def test_a_guessed_pin_runs_out(host):
+    host.ok("tablet", what="on")
+    host.ok("tablet", what="pin")
+    pin = host.state()["tablet"]["pin"]
+    for _ in range(5):
+        assert ask("pair", {"pin": "x", "name": "x"})[0] == 401
+    assert ask("pair", {"pin": pin, "name": "x"})[0] == 401
+
+
+def test_the_tablet_works_the_racks(host):
+    key = add(host)
+    host.ok("addPlugin", id="ch1", plugin=host.plugin("Test Kit"))
+    slot = host.strip("ch1")["plugins"][0]["id"]
+
+    def do(what, /, **b):
+        return ask("do/" + what, b, key)
+
+    assert do("undo")[0] == 409 and host.strip("ch1")["plugins"]                # not a plugin going in
+    r = ask("state", key=key)[1]
+    assert not r["undo"]
+    assert [x["name"] for x in r["racks"]] == ["STEW", "CHRIS", "JAMIE"] and r["racks"][0]["plugins"][0]["id"] == slot and not r["sound"]
+    assert do("set", at="ch1/fader", to=-6)[0] == 200 and host.strip("ch1")["fader"] == -6
+    assert do("set", at=f"slot/{slot}/on", to=0)[0] == 200 and not host.strip("ch1")["plugins"][0]["on"]
+    assert do("dry", on=True)[0] == 200 and all(s["dry"] for s in host.state()["inputs"])
+    assert do("dry", on=False)[0] == 200 and not any(s["dry"] for s in host.state()["inputs"])
+    every = ask("settings", {"id": slot}, key)[1]["settings"]
+    assert every and all(x["name"] and 0 <= x["value"] <= 1 for x in every)
+    n, was = next((x["index"], x["value"]) for x in every if x["name"] == "Level")
+    assert do("turn", id=slot, index=n, to=0.75)[0] == 200
+    now = ask("settings", {"id": slot, "want": [n]}, key)[1]["settings"]
+    assert len(now) == 1 and now[0]["value"] != was
+    assert do("undo")[0] == 200 and ask("settings", {"id": slot, "want": [n]}, key)[1]["settings"][0]["value"] == was
+    assert do("set", at="ch1/fader", to=-3)[0] == 200 and ask("state", key=key)[1]["undo"] == "STEW level"
+    assert do("undo")[0] == 200 and host.strip("ch1")["fader"] == -6
+    assert do("ab", id="ch1")[0] == 200 and host.strip("ch1")["ab"] == "B"
+    assert "ch1" in ask("meters", key=key)[1]["strips"]
+    # and nothing else
+    for at in ("ch1/ceiling", "ch1/trim", "main/fader", "ch1/lane/0", "group/0", "nope"):
+        assert do("set", at=at, to=0)[0] == 409, at
+    for what in ("sound", "stop", "addPlugin", "removePlugin", "edit", "card", "goScene", "tablet", "updateNow", "lock", "record"):
+        assert do(what, on=True, id=slot, what="pin")[0] == 409, what
+    assert do("turn", id=slot, index=9999, to=0.5)[0] == 409 and do("turn", id="nope", index=0, to=0.5)[0] == 409
+    host.ok("lock", on=True)
+    assert do("set", at="ch1/fader", to=0)[0] == 409 and host.strip("ch1")["fader"] == -6
+
+
 # ---------------------------------------------------------------- the screen
 def test_the_screen(host):
     sync = pytest.importorskip("playwright.sync_api")
@@ -126,6 +216,11 @@ def test_the_screen(host):
             assert pg.locator("main").inner_text()
             if shots:
                 pg.screenshot(path=f"{shots}/{v.lower()}.png")
+        pg.click("[aria-label=Tablet]")
+        pg.click("text=Add a tablet")
+        pg.wait_for_selector("text=/PIN \\d{3} \\d{3}/")
+        if shots:
+            pg.screenshot(path=f"{shots}/tablet.png")
         text = pg.locator("main").inner_text()
         assert "Digital Send Options" in text and "Studio 192" not in text and "Claude" not in text
         pg.select_option('[data-edit="ch3:out"]', "25")                 # Stew's

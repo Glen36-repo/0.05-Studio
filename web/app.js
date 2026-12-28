@@ -459,6 +459,14 @@ const cardHtml = (c, on) => `<section class="panel col"><div class="row"><h2>Sou
     ${S.host ? '' : '<span class="soft">Turn the Studio 192\u2019s own mixer down in Universal Control, or everyone hears everything twice.</span>'}</section>`;
 const pluginsHtml = (p) => `<section class="panel col"><div class="row"><h2>Plugins</h2><b class="end">${p.found} found</b></div>${p.on ? `<span>Looking in ${esc(p.now)}, ${p.done} of ${p.total}. WaveShell holds all your Waves plugins and can take a few minutes.</span><button data-do="stopScan">Stop looking</button>` : `<span class="soft">VST3 plugins, FabFilter and Waves included.</span><div class="row"><button class="grow ${p.found ? '' : 'go'}" data-do="scan">Find plugins</button>${p.bad ? `<button data-do="bad">${p.bad} didn\u2019t open</button>` : ''}</div>`}</section>`;
 const startsHtml = () => `<section class="panel col"><div class="row"><h2 class="grow">Open when Windows starts</h2><button class="switch" role="switch" aria-checked="${S.startsUp}" aria-label="Open when Windows starts" data-do="startUp"></button></div><span class="soft">The sound still starts off.</span></section>`;
+// The band's tablet, the Plugin Host's only
+const tabletHtml = () => {
+  const t = S.tablet, at = `${S.addresses[0] ?? 'this PC'}:${t.port}`;
+  return `<section class="panel col"><div class="row"><h2 class="grow">Tablet</h2><button class="switch" role="switch" aria-checked="${t.on}" aria-label="Tablet" data-do="tablet"></button></div>
+    <span class="soft">The band\u2019s Android tablet can work the racks: levels, big knobs, plugin settings, A and B, and dry. Only on your own network.</span>
+    ${t.pin ? `<b style="font-size:26px">PIN ${t.pin.slice(0, 3)} ${t.pin.slice(3)}</b><span class="soft">Type it on the tablet in the next ${Math.ceil(t.left / 60)} min. It works once. If the tablet can\u2019t find this PC, type ${esc(at)}.</span>` : t.on ? `<div class="row"><span class="grow soft">This PC is ${esc(at)}</span><button class="small" data-do="tabletPin">Add a tablet</button></div>` : ''}
+    ${t.tablets.map((x) => `<div class="row"><span class="grow">${esc(x.name)}, added ${esc(x.when)}</span><button class="small" data-do="tabletForget" data-id="${esc(x.id)}">Forget</button></div>`).join('')}</section>`;
+};
 // The Plugin Host's own two boxes in Setup
 const rackSetup = (c, on) => `<section class="panel col"><div><h2>Racks</h2><span class="soft">Each vocal comes off the desk by USB, goes through its plugins, and goes back on its own spare channel.</span></div><table><thead><tr><th style="width:22%">Name</th><th style="width:20%">From the desk</th><th style="width:20%">Back to the desk</th><th style="width:62px">Stereo</th><th></th><th style="width:120px"></th></tr></thead><tbody>${S.inputs.map((s) => `<tr class="${cls(s)}"><td><input type="text" maxlength="18" value="${esc(s.name)}" data-edit="${s.id}:name" aria-label="Name"></td>
     <td><select data-edit="${s.id}:in" aria-label="${esc(s.name)} from">${ports(c.ins, s.in, s.stereo)}</select></td><td><select data-edit="${s.id}:out" aria-label="${esc(s.name)} back on">${ports(c.outs, s.out, s.stereo)}</select></td>
@@ -471,7 +479,7 @@ const pcSound = () => !S.inputs.some((s) => s.in >= PC) ? '<button data-do="addP
   : `<span class="soft">PC sound is whatever Windows is playing${S.pc.from ? ` to ${esc(S.pc.from)}` : ''}. The sound has to be on to hear it, so mute the mics if it\u2019s only music. AUTO and Learn leave it alone.</span>`;
 const drawSetup = () => {
   const c = S.card, p = S.plugins, on = !!c.name && !c.stopped;
-  if (S.host) return `<div class="grow setup scroll" style="display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,.95fr) minmax(0,.9fr);gap:12px;align-items:start">${rackSetup(c, on)}<div class="col">${cardHtml(c, on)}${pluginsHtml(p)}${startsHtml()}${updateHtml()}</div></div>`;
+  if (S.host) return `<div class="grow setup scroll" style="display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,.95fr) minmax(0,.9fr);gap:12px;align-items:start">${rackSetup(c, on)}<div class="col">${cardHtml(c, on)}${pluginsHtml(p)}${tabletHtml()}${startsHtml()}${updateHtml()}</div></div>`;
   return `<div class="grow setup scroll" style="display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1.05fr) minmax(0,.9fr);gap:12px;align-items:start">
   <section class="panel col"><div><h2>Inputs</h2><span class="soft">Play something and watch for it moving.</span></div><table><thead><tr><th style="width:25%">Name</th><th style="width:20%">What</th><th style="width:22%">Input</th><th style="width:62px">Stereo</th><th></th><th style="width:48px"></th></tr></thead><tbody>${S.inputs.map((s) => `<tr class="${cls(s)}"><td><input type="text" maxlength="18" value="${esc(s.name)}" data-edit="${s.id}:name" aria-label="Name"></td>
     <td><select data-edit="${s.id}:part" aria-label="${esc(s.name)} is">${Object.entries(PARTS).map(([k, t]) => option(k, t, s.part)).join('')}</select></td><td><select data-edit="${s.id}:in" aria-label="${esc(s.name)} input">${s.in >= PC ? ports(c.ins, -1, true).replace(' selected', '') : ports(c.ins, s.in, s.stereo)}${option(PC, 'PC sound', s.in)}</select></td>
@@ -649,6 +657,7 @@ const DO = {
   lock: async () => { await act('lock', { on: !locked }); say(locked ? 'Locked, for Claude too. STOP still works.' : ''); },
   startUp: () => act('startUp', { on: !S.startsUp }), noSpeakers: () => act('speakersAt', { address: '' }),
   updateCheck: async () => { say('Looking\u2026'); const r = await act('updateCheck'); if (r.ok) { await refresh(); say(S.update.found ? `${S.update.found} is ready.` : 'You have the newest.'); } }, updateNow: () => act('updateNow'),
+  tablet: () => act('tablet', { what: S.tablet.on ? 'off' : 'on' }), tabletPin: () => act('tablet', { what: 'pin' }), tabletForget: (b) => act('tablet', { what: 'forget', id: b.dataset.id }),
   speakers: async (b) => {
     const on = b.dataset.on === '1';
     if (!on && S.sound && !await sure('Turn the speakers off?', 'The sound fades out first, and stays off.', 'Turn them off')) return;
