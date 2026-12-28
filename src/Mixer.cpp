@@ -70,7 +70,7 @@ private:
 var Mixer::fail (const String& why) { return obj ({ { "ok", false }, { "error", why } }); }
 
 //================================================================ start and stop
-Mixer::Mixer (const File& f, bool p, const String& extra) : folder (f), pretend (p), plugins (f), card (std::make_unique<Card> (p, f, host)), scenes (emptyList()), chains (emptyList()),
+Mixer::Mixer (const File& f, bool p, const String& extra) : folder (f), pretend (p), plugins (f), pcSound (p ? f.getChildFile ("pc-on") : File()), card (std::make_unique<Card> (p, f, host)), scenes (emptyList()), chains (emptyList()),
       tape (p || extra.isNotEmpty() ? f.getChildFile ("recordings") : File::getSpecialLocation (File::userMusicDirectory).getChildFile (app::name)), targets (obj ({})), learned (tidyLearned ({}))
 {
     engine.racks = host;
@@ -116,6 +116,7 @@ Mixer::~Mixer()
     card->removeChangeListener (this);
     card->removeAudioCallback (this);
     card->closeAudioDevice();
+    pcSound.want (false, 0);
     plugins.onChange = nullptr;
 }
 
@@ -169,7 +170,7 @@ void Mixer::audioDeviceIOCallbackWithContext (const float* const* in, int ni, fl
 {
     int heard = ni;
     const auto* const* from = tape.before (in, heard, n);
-    engine.process (from, heard, out, no, n);
+    engine.process (from, heard, out, no, n, pcSound.block (n));
     tape.after (in, ni, engine.mainMix (n), n);
 }
 
@@ -276,6 +277,15 @@ void Mixer::mindCard (juce::uint32 now)
     ++rev;
 }
 
+// Only with an ASIO card: on Windows' own drivers the mixer's sound is part of what Windows plays, and it would feed back.
+void Mixer::mindPcSound()
+{
+    const auto& in = engine.graph().inputs;
+    const bool asio = pretend || (card->getCurrentAudioDevice() != nullptr && card->getCurrentAudioDevice()->getTypeName() == "ASIO");
+    pcSound.want (engine.isRunning() && asio && std::any_of (in.begin(), in.end(), [] (auto& n) { return n.strip->fromPc(); }), engine.rate());
+    if (const int c = pcSound.changes(); c != pcSeen) { pcSeen = c; ++rev; }
+}
+
 //================================================================ after a crash
 var Mixer::asItIs()
 {
@@ -307,6 +317,7 @@ void Mixer::timerCallback()
     if (tape.problem.isNotEmpty()) { const juce::ScopedLock l (lock); note = tape.problem; tape.problem = {}; ++rev; }
     const auto now = juce::Time::getMillisecondCounter();
     mindCard (now);
+    mindPcSound();
     if (now - lastPc >= 1000) { lastPc = now; pc.look(); }
     if (soundBackBy != 0)
     {
@@ -790,7 +801,7 @@ var Mixer::state()
     auto c = cardNow.clone();
     put (c, "problem", cardProblem); put (c, "stopped", cardLost.load()); put (c, "want", cardWant["name"]);
     return obj ({ { "rev", rev.load() }, { "version", APP_VERSION }, { "host", host }, { "pretend", pretend }, { "sound", soundIsOn() }, { "inputs", in }, { "fx", fx }, { "mixes", mix }, { "main", stripVar (g.main, false) },
-                  { "groups", groups }, { "scenes", sc }, { "sceneNow", sceneNow }, { "chains", ch }, { "card", c }, { "plugins", plugins.progress() }, { "bpm", engine.bpm.load() },
+                  { "groups", groups }, { "scenes", sc }, { "sceneNow", sceneNow }, { "chains", ch }, { "card", c }, { "pc", pcSound.toVar() }, { "plugins", plugins.progress() }, { "bpm", engine.bpm.load() },
                   { "soloOut", engine.soloOut.load() }, { "undo", undos.empty() ? var() : var (undos.back().label) }, { "note", note },
                   { "check", check ? var (true) : var() }, { "finds", finds.clone() }, { "learned", learned }, { "tape", tape.toVar() }, { "taping", obj ({ { "folder", tape.where().getFullPathName() }, { "inputs", tapeInputs }, { "main", tapeMain } }) }, { "phones", phonePort }, { "tune", tuneState() }, { "startsUp", startup::isOn() }, { "locked", locked }, { "claude", obj ({ { "may", claudeMay }, { "said", claudeSaid }, { "count", claudeCount } }) } });
 }
@@ -811,7 +822,7 @@ var Mixer::meters()
     Array<var> ins;
     for (auto& p : engine.inputPeaks) ins.add (meterDb (*p));
     return obj ({ { "rev", rev.load() }, { "sound", soundIsOn() }, { "running", engine.isRunning() }, { "load", std::round (engine.load * 1000) / 10 }, { "worst", std::round (engine.worst * 1000) / 10 }, { "peak", std::round (engine.peak * 1000) / 10 }, { "late", engine.late.load() }, { "lostIn", engine.lostIn.load() }, { "lostOut", engine.lostOut.load() }, { "cpu", pc.cpu.load() }, { "memory", pc.memory.load() },
-                   { "strips", o }, { "less", less }, { "ins", ins },
+                   { "strips", o }, { "less", less }, { "ins", ins }, { "pc", meterDb (engine.pcPeak) },
                   { "off", offTarget }, { "check", soundcheckVar() }, { "tape", tape.progress() }, { "tune", tuneProgress() } });
 }
 
@@ -1068,6 +1079,7 @@ var Mixer::act (const var& w)
         endSoundcheck ("The channels changed");
         auto s = std::make_shared<Strip> (ch ? Strip::input : Strip::mix, newId (ch ? "ch" : "mix"), name());
         if (! ch || host) s->fader.start (0);
+        if (ch && ! host && (bool) w["pc"]) { s->in = pcIn; s->stereo = true; }
         if (host) { s->part = 'v'; s->ceiling.start (-1); }      // silent until it's given somewhere to go back to
         if (! ch) { const juce::ScopedLock l (lock); for (auto* n : const_cast<Graph&> (engine.graph()).all()) n->strip->send[engine.graph().mixes.size()].set (offDb); }
         change ({}, [&] (Graph& g) { (ch ? g.inputs : g.mixes).push_back ({ s, {} }); });
@@ -1080,19 +1092,20 @@ var Mixer::act (const var& w)
         if (s == nullptr) return fail ("That's gone");
         if (host && (w.hasProperty ("out") || w.hasProperty ("stereo")))        // two on one channel would add up, and neither could be mixed
             if (const auto who = sharesOut (*s, (int) w.getProperty ("out", s->out.load()), (bool) w.getProperty ("stereo", s->stereo.load())); who.isNotEmpty()) return fail (who + " already goes back on that channel. Pick another");
+        const bool pc = ! host && s->kind == Strip::input && (int) w["in"] >= pcIn;      // always both sides
         const juce::ScopedLock l (lock);
         if (w.hasProperty ("name")) { if (name().isEmpty()) return fail ("Give it a name"); s->name = name(); }
         if (w.hasProperty ("part") && s->kind == Strip::input) s->part = juce::String ("vgbdo").containsChar (w["part"].toString()[0]) ? (char) w["part"].toString()[0] : 'o';
-        if (w.hasProperty ("in") && s->kind == Strip::input) { change ({ id }, [&] (Graph&) { s->in = juce::jlimit (-1, 63, (int) w["in"]); }); }
+        if (w.hasProperty ("in") && s->kind == Strip::input) { change ({ id }, [&] (Graph&) { s->in = pc ? pcIn : juce::jlimit (-1, 63, (int) w["in"]); }); }
         if (w.hasProperty ("out") && (host ? s->kind == Strip::input : s->kind == Strip::mix || s->kind == Strip::main)) { change ({ id }, [&] (Graph&) { s->out = juce::jlimit (-1, 63, (int) w["out"]); }); }
-        if (w.hasProperty ("stereo") && s->kind == Strip::input && (bool) w["stereo"] != s->stereo.load())
+        if (const bool two = pc || s->fromPc() || (bool) w["stereo"]; (pc || w.hasProperty ("stereo")) && s->kind == Strip::input && two != s->stereo.load())
         {
             auto chain = const_cast<Graph&> (engine.graph()).find (id)->chain;
             s->duck.set (0, 0.01f);
             if (engine.isRunning()) { juce::Thread::sleep (12); engine.waitForAudio(); }
             for (auto& p : chain) p->hold = true;
             engine.waitForAudio();
-            s->stereo = (bool) w["stereo"];
+            s->stereo = two;
             for (auto& p : chain) { if (p->working()) { p->inst->releaseResources(); fit (*p, *s); p->prepare (engine.rate(), engine.block()); } p->hold = false; }
             engine.waitForAudio();
             s->duck.set (1, 0.02f);

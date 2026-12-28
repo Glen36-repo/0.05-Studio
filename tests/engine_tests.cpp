@@ -1,5 +1,6 @@
 // The sums, checked without a sound card, files or a screen.
 #include "../src/Engine.h"
+#include "../src/PcFeed.h"
 #include <iostream>
 #include <thread>
 
@@ -142,6 +143,42 @@ int main()
     { Rig r; r.ch->fader.set (0); r.play (50); for (int c = 0; c < 8; ++c) for (int i = 0; i < 128; ++i) r.in.setSample (c, i, std::numeric_limits<float>::quiet_NaN());
       r.e.process (r.in.getArrayOfReadPointers(), 8, r.out.getArrayOfWritePointers(), 8, 128); CHECK (std::isfinite (r.peak (0))); r.play (200); CHECK (r.finite); CHECK (close (r.peak (0), 0.1f * root)); }
     { Rig r; r.ch->fader.set (0); r.play (200); for (int n : { 1, 7, 128, 129, 1000, 4096, 64 }) r.play (3, n); r.play (50); CHECK (r.finite); CHECK (close (r.peak (0), 0.1f * root)); }
+    // the PC's own sound: both sides reach Main, nothing measures it, and with none there it's silent
+    { Rig r; r.wide->in = pcIn; r.wide->fader.set (0); std::vector<float> l (128, 0.2f), rt (128, 0.1f); const float* pc[2] { l.data(), rt.data() };
+      auto go = [&] (const float* const* from) { for (int b = 0; b < 60; ++b) r.e.process (r.in.getArrayOfReadPointers(), 8, r.out.getArrayOfWritePointers(), 8, 128, from); };
+      r.in.clear(); go (pc); CHECK (close (r.out.getSample (0, 100), 0.2f)); CHECK (close (r.out.getSample (1, 100), 0.1f)); CHECK (close (r.e.pcPeak, 0.2f));
+      LevelFrame f; int seen = 0; while (r.e.nextFrame (f)) { ++seen; CHECK (f.count == 1 && f.num[0] == r.ch->num); } CHECK (seen > 0);
+      go (nullptr); CHECK (r.out.getMagnitude (0, 128) == 0); }
+    // from Windows' clock to the card's: a clean tone at each pair of rates, with clocks that drift, then a gap, then back
+    for (auto [from, to] : { std::pair { 44100.0, 48000.0 }, { 48000.0, 48000.0 }, { 96000.0, 44100.0 }, { 48000.0, 96000.0 } })
+        for (double drift : { 0.0, 3e-4, -3e-4 })
+        {
+            PcFeed p (from, to);
+            const double w = juce::MathConstants<double>::twoPi * 1000 / from;
+            juce::int64 in = 0; double due = 0; float l[128], rt[128], last = 0, jump = 0; double most = 0, power = 0; int zeros = 0, n = 0;
+            auto run = [&] (double secs, bool playing)
+            {
+                jump = 0; most = power = 0; zeros = n = 0;
+                for (int b = 0; b < secs * to / 128; ++b)
+                {
+                    due += 128 / to * from * (1 + drift);
+                    const int packet = (int) (from / 100);
+                    while (due >= packet) { due -= packet; std::vector<float> x ((size_t) packet * 2); for (int i = 0; i < packet; ++i) { x[(size_t) i * 2] = 0.5f * (float) std::sin (w * (double) in++); x[(size_t) i * 2 + 1] = 0.25f; } if (playing) p.push (x.data(), x.data() + 1, 2, packet); }
+                    p.pull (l, rt, 128);
+                    for (int i = 0; i < 128; ++i) { jump = juce::jmax (jump, std::abs (l[i] - last)); last = l[i]; most = juce::jmax (most, (double) std::abs (l[i])); power += l[i] * l[i]; zeros += juce::exactlyEqual (rt[i], 0.0f); ++n; }
+                }
+            };
+            const float step = (float) (0.5 * juce::MathConstants<double>::twoPi * 1000 / to) * 1.05f;
+            run (1, true); run (60, true);
+            CHECK (zeros == 0); CHECK (jump < step); CHECK (close ((float) std::sqrt (2 * power / n), 0.5f, 0.005f)); CHECK (most < 0.505); CHECK (close (rt[64], 0.25f, 0.001f));
+            CHECK (p.secsInHand() > 0.06 && p.secsInHand() < 0.14);
+            run (1, false); CHECK (l[0] == 0 && rt[127] == 0); CHECK (jump < step + 0.01f);
+            run (0.5, true); CHECK (jump < step + 0.01f); CHECK (std::abs (rt[64]) > 0.2f);
+        }
+    // too many samples for the card's rate are cut off, not folded back down
+    { PcFeed p (96000, 44100); std::vector<float> x (960); juce::int64 at = 0; float l[128], rt[128]; double due = 0; float most = 0;
+      for (int b = 0; b < 1000; ++b) { for (due += 128 / 44100.0 * 96000; due >= 960; due -= 960) { for (auto& v : x) v = 0.5f * (float) std::sin (juce::MathConstants<double>::twoPi * 30000 / 96000 * (double) at++); p.push (x.data(), x.data(), 1, 960); } p.pull (l, rt, 128); if (b > 200) for (float v : l) most = juce::jmax (most, std::abs (v)); }
+      CHECK (most < 0.003f); }
     { Rig r; r.ch->fader.set (0); r.main->out = 7; r.mix->out = 30; r.ch->in = 40; r.play (50); CHECK (r.finite); CHECK (r.peak (7) == 0); }
 
     // a speaker's EQ: exactly what the sums say, on that speaker only, not in the recording, and no click when it changes

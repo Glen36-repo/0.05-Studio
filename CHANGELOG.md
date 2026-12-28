@@ -1,5 +1,15 @@
 # Changes
 
+## 0.12.0
+**PC sound: Spotify and anything else Windows plays, on its own channel** (Glen, 28/12/2026).
+- While the mixer is open the Studio 192 takes no other sound from the PC, so Spotify was silent. Setup > Inputs > Add PC sound gives it a stereo channel with a fader, mute, plugins, and a send to each monitor.
+- Its fader and sends start off, and it's only heard with the sound on.
+- It follows whichever output Windows is using. An app set to an output of its own isn't in it.
+- AUTO, Learn and Analyse leave it alone. Recording every input leaves it out, and recording the main output has it in.
+- It needs an ASIO sound card. On Windows' own drivers it would feed back, so there it stays silent and says so.
+- Not tried yet with Spotify on the real Studio 192.
+- Updates: it picks the highest version, whatever order GitHub lists them in.
+
 ## 0.11.0
 **A health bar along the top** (Glen, 28/12/2026), on every screen.
 - How much of its time the PC is using for the sound, on average, with a white line at the slowest moment since Reset. Over 100% is a dropout.

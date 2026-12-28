@@ -193,6 +193,7 @@ Balance Mixer::balance (double secs)
     for (auto& n : engine.graph().inputs)
     {
         auto& s = *n.strip;
+        if (s.fromPc()) continue;
         auto h = history.count (s.num) ? history[s.num] : levels::Vals();
         if (const auto most = (size_t) (secs * historyRate); h.size() > most) h.erase (h.begin(), h.end() - (long) most);
         v.push_back ({ s.id.toStdString(), s.name.toStdString(), s.part.load(), targetOf (s.id), s.fader.get(), s.pan.get(), s.mute.get() > 0.5f, std::move (h) });
@@ -211,6 +212,7 @@ var Mixer::startSoundcheck (const var& w)
     for (auto& n : engine.graph().inputs)
     {
         auto& s = *n.strip;
+        if (s.fromPc()) continue;
         Soundcheck::Part p;
         p.id = s.id.toStdString(); p.name = s.name.toStdString(); p.kind = s.part; p.fader = s.fader.get();
         p.skipped = s.mute.get() > 0.5f || s.in < 0;
@@ -272,6 +274,7 @@ std::vector<Source> Mixer::sources (bool fromCheck, double secs)
     for (auto& n : engine.graph().inputs)
     {
         auto& s = *n.strip;
+        if (s.fromPc()) continue;
         Source x { s.id.toStdString(), s.part.load(), false, {} };
         // while it's following the band, only what it has heard enough of this time counts, unless it was told to skip the part
         const bool following = check && fromCheck && check->state == Soundcheck::running && ! check->byStep()
@@ -536,7 +539,7 @@ var Mixer::actAuto (const var& w)
     if (what == "bringUp")
     {
         Array<var> list;
-        for (auto& n : engine.graph().inputs) if (n.strip->fader.get() <= Soundcheck::downDb) list.add (obj ({ { "at", n.strip->id + "/fader" }, { "to", -12.0 } }));
+        for (auto& n : engine.graph().inputs) if (n.strip->fader.get() <= Soundcheck::downDb && ! n.strip->fromPc()) list.add (obj ({ { "at", n.strip->id + "/fader" }, { "to", -12.0 } }));
         return list.isEmpty() ? fail ("They're all up already") : said (set (list));
     }
     if (what == "target")
@@ -591,7 +594,7 @@ var Mixer::actAuto (const var& w)
             keepTargets();
             finds = var();
             juce::StringArray missed;
-            for (auto& n : engine.graph().inputs) if (! names.contains (n.strip->name)) missed.add (n.strip->name);
+            for (auto& n : engine.graph().inputs) if (! n.strip->fromPc() && ! names.contains (n.strip->name)) missed.add (n.strip->name);
             return obj ({ { "ok", true }, { "note", "Learned " + names.joinIntoString (", ") + "." + (missed.isEmpty() ? String() : " Didn't hear " + missed.joinIntoString (", ") + ".")
                                                       + (speakers.isEmpty() ? String (engine.graph().mixes.empty() ? "" : " The monitors are empty, so there was nothing to learn there.") : " Monitors: " + speakers.joinIntoString (", ") + ".") } });
         }
@@ -740,14 +743,14 @@ var Mixer::actAuto (const var& w)
         if (! (bool) w["on"]) { tape.stopRecording(); return done(); }
         if (! engine.isRunning()) return fail ("The sound card isn't running. Look in Setup.");
         std::vector<Tape::Track> t;
-        if (tapeInputs) for (auto& n : engine.graph().inputs) if (n.strip->in >= 0) t.push_back ({ n.strip->id, n.strip->name, n.strip->in, n.strip->stereo });
+        if (tapeInputs) for (auto& n : engine.graph().inputs) if (n.strip->in >= 0 && ! n.strip->fromPc()) t.push_back ({ n.strip->id, n.strip->name, n.strip->in, n.strip->stereo });
         return said (tape.record (w["name"].toString().trim().substring (0, 40), t, tapeMain, engine.rate()));
     }
     if (what == "play")
     {
         if (! engine.isRunning()) return fail ("The sound card isn't running. Look in Setup.");
         std::map<String, int> patch;
-        for (auto& n : engine.graph().inputs) patch[n.strip->id] = n.strip->in;
+        for (auto& n : engine.graph().inputs) patch[n.strip->id] = n.strip->fromPc() ? -1 : n.strip->in.load();
         return said (tape.play (id, patch, engine.rate(), engine.block()));
     }
     if (what == "stopPlay") { tape.stopPlaying(); return done(); }
