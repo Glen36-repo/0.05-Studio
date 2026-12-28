@@ -43,6 +43,27 @@ def test_touching_a_fader_doesnt_jump_it_and_dragging_moves_it(app, page):  # no
     assert app.wait(lambda: app.strip("ch1")["fader"] == -10)
 
 
+def test_the_round_pan_turns_both_ways_and_the_fonts_are_ours(app, page):  # noqa: F811
+    b = page.locator('[data-pan="ch1"]').bounding_box()
+    x, y = b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
+    for dx, dy, way in ((40, 0, 1), (-80, 0, -1), (0, -80, 1)):
+        was = app.strip("ch1")["pan"]
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x + dx / 2, y + dy / 2)
+        page.mouse.move(x + dx, y + dy)
+        page.mouse.up()
+        assert app.wait(lambda: (app.strip("ch1")["pan"] - was) * way > 0.3)
+    page.locator('[data-pan="ch1"]').dblclick()
+    assert app.wait(lambda: app.strip("ch1")["pan"] == 0)
+    assert page.evaluate("document.fonts.ready.then(() => [...document.fonts].filter((f) => f.status === 'loaded').length)") == 2
+
+
+def test_mutes_and_names_fit_in_a_short_window(app, page):  # noqa: F811
+    page.set_viewport_size({"width": 1440, "height": 640})
+    assert page.evaluate("""[...document.querySelectorAll('.strip')].every((s) => { const b = s.closest('.strips').getBoundingClientRect(), n = s.querySelector('.name').getBoundingClientRect(), m = s.querySelector('.mute').getBoundingClientRect(); return n.bottom <= b.bottom && m.bottom <= n.top; })""")
+
+
 def test_the_bar_along_the_top_counts_a_gap_and_resets(app, page):  # noqa: F811
     page.wait_for_function("/^\\d+%$/.test(document.querySelector('#hloadn').textContent) && /^\\d+%$/.test(document.querySelector('#hcpun').textContent)")
     time.sleep(1.5)

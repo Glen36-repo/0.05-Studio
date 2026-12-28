@@ -63,9 +63,10 @@ const SCALE = [[0, OFF], [0.03, -60], [0.1, -40], [0.28, -20], [0.55, -10], [0.8
 const toPos = (v) => { if (v <= -60) return v <= -99.5 ? 0 : 0.03 * (v + 100) / 40; for (let i = 2; i < SCALE.length; i++) if (v <= SCALE[i][1]) { const [a, x] = SCALE[i - 1], [b, y] = SCALE[i]; return a + (b - a) * (v - x) / (y - x); } return 1; };
 const toDb = (p) => { if (p <= 0.012) return OFF; if (p < 0.03) return -60; for (let i = 2; i < SCALE.length; i++) if (p <= SCALE[i][0]) { const [a, x] = SCALE[i - 1], [b, y] = SCALE[i]; return Math.round((x + (y - x) * (p - a) / (b - a)) * 10) / 10; } return 10; };
 const fader = (at, v, name, meters) => `<div class="fader" tabindex="0" role="slider" aria-orientation="vertical" aria-label="${esc(name)} level" aria-valuemin="-100" aria-valuemax="10" aria-valuenow="${v}" aria-valuetext="${db(v)} dB" data-fader="${at}" style="--pos:${toPos(v)}">
-  <div class="tick zero" style="bottom:82%"><span>0</span></div><div class="tick" style="bottom:55%"><span>10</span></div><div class="tick" style="bottom:28%"><span>20</span></div>
-  <div class="slot"></div>${meters}<div class="cap"></div></div>`;
-const meter = (id, n) => `<div class="meter"><i data-meter="${id}:${n}"></i></div>`;
+  ${TICKS}<div class="slot"></div>${meters}${MARKS}<div class="cap"></div></div>`;
+const TICKS = [10, 5, 0, -5, -10, -20, -30, -40].map((v) => `<div class="tick ${v ? v % 10 ? 'fine' : '' : 'zero'}" style="bottom:${toPos(v) * 100}%"><span>${signed(v).replace('.0', '')}</span></div>`).join('');
+const MARKS = `<div class="marks" aria-hidden="true">${[0, 6, 12, 18, 24, 36, 48, 60].map((n) => `<span style="bottom:${100 - n / 0.6}%">${n}</span>`).join('')}</div>`;      // the meter's own scale, dB under full
+const meter = (id, n) => `<div class="meter"><i data-meter="${id}:${n}"></i><u></u></div>`;
 // how far the compressor that's turning down the most is doing it: a bar down from the top, 20 dB in all
 const squash = (s) => { const p = s.dry ? [] : s.plugins.filter((p) => p.says && p.on && !p.fault); return p.length ? `<div class="squash" data-squash="${p.map((x) => x.id).join(' ')}" title="Gain reduction: ${esc(p.map((x) => x.name).join(', '))}"><b></b><i></i></div>` : ''; };
 const reading = (at, v, name) => `<button class="db" data-type="${at}" data-db="${at}" aria-label="${esc(name)} level, type a number">${db(v)}</button>`;
@@ -74,6 +75,11 @@ const RANGE = { pos: (v, lo, hi, log) => log ? Math.log(v / lo) / Math.log(hi / 
 const rangeText = (v, log) => log ? (v < 1000 ? Math.round(v) + ' Hz' : (v / 1000).toFixed(1) + ' k') : signed(v);
 const range = (at, v, name, lo, hi, log = '') => `<div class="slide o" tabindex="0" role="slider" aria-label="${esc(name)}" aria-valuemin="${lo}" aria-valuemax="${hi}" aria-valuenow="${v}" data-range="${at}" data-lo="${lo}" data-hi="${hi}" data-log="${log}" style="--pos:${RANGE.pos(v, lo, hi, log)}"><span>${esc(name)}</span><i></i><b>${rangeText(v, log)}</b></div>`;
 const pan = (s) => `<div class="pan" tabindex="0" role="slider" aria-label="${esc(s.name)} pan" aria-valuemin="-100" aria-valuemax="100" aria-valuenow="${Math.round(s.pan * 100)}" aria-valuetext="${panText(s.pan, s.stereo)}" data-pan="${s.id}"><span>Pan</span><i style="--at:${(s.pan + 1) * 50}%"></i><b>${panText(s.pan, s.stereo)}</b></div>`;
+
+// The same pan as a round knob, for the strips: lit from the middle out to where it points
+const arc = (r, from, to, c) => { const pt = (t) => { const a = (135 + 270 * t) * Math.PI / 180; return `${(c + r * Math.cos(a)).toFixed(2)} ${(c + r * Math.sin(a)).toFixed(2)}`; }; return `M${pt(from)}A${r} ${r} 0 ${to - from > 2 / 3 ? 1 : 0} 1 ${pt(to)}`; };
+const panSvg = (v) => { const p = (v + 1) / 2, a = 270 * p - 135; return `<svg width="44" height="42" viewBox="0 0 44 42" aria-hidden="true"><path class="track" d="${arc(18.5, 0, 1, 22)}"/><path class="lit" d="${arc(18.5, Math.min(0.488, p), Math.max(0.512, p), 22)}"/><circle cx="22" cy="22" r="13.5" fill="url(#metal)"/><path class="hand" d="M22 16V10" transform="rotate(${a} 22 22)"/></svg>`; };
+const panKnob = (s) => pan(s).replace('class="pan"', 'class="pan round"').replace(/<i .*?<\/i>/, panSvg(s.pan));
 
 const keep = (at, v) => {              // our own copy, so it shows straight away
   const [id, what, n] = at.split('/');
@@ -95,7 +101,7 @@ const showLevel = (at, v) => {
 const panTo = (id, v) => {
   v = Math.max(-1, Math.min(1, Math.abs(v) < 0.04 ? 0 : v));
   keep(id + '/pan', v); set(id + '/pan', v);
-  $$(`[data-pan="${id}"]`).forEach((el) => { $('i', el).style.setProperty('--at', (v + 1) * 50 + '%'); $('b', el).textContent = panText(v, byId(id).stereo); el.setAttribute('aria-valuenow', Math.round(v * 100)); el.setAttribute('aria-valuetext', panText(v, byId(id).stereo)); });
+  $$(`[data-pan="${id}"]`).forEach((el) => { if (el.matches('.round')) $('svg', el).outerHTML = panSvg(v); else $('i', el).style.setProperty('--at', (v + 1) * 50 + '%'); $('b', el).textContent = panText(v, byId(id).stereo); el.setAttribute('aria-valuenow', Math.round(v * 100)); el.setAttribute('aria-valuetext', panText(v, byId(id).stereo)); });
 };
 const knobTo = (at, v) => {
   v = Math.round(Math.max(0, Math.min(1, v)) * 200) / 200;
@@ -117,13 +123,14 @@ document.addEventListener('pointerdown', (e) => {
   held = true;
   if (!el || e.button || e.target.closest('[data-type],.knob button')) return;
   el.setPointerCapture(e.pointerId);
-  const box = (el.matches('.slide,.pan') ? $('i', el) : el).getBoundingClientRect(), d = el.dataset;
+  const box = (el.matches('.slide,.pan:not(.round)') ? $('i', el) : el).getBoundingClientRect(), d = el.dataset;
   drag = { el, id: e.pointerId, x: e.clientX, y: e.clientY, box, flat: el.matches('.slide,.pan'), from: d.fader ? toPos(levelOf(d.fader)) : d.pan ? (byId(d.pan).pan + 1) / 2 : d.knob ? levelOf(d.knob) : RANGE.pos(levelOf(d.range), +d.lo, +d.hi, d.log), moved: false };
   if (d.knob) drag.box = { height: 220 };
+  if (el.matches('.round')) drag.box = { width: 160 };
 });
 document.addEventListener('pointermove', (e) => {
   if (!drag || e.pointerId !== drag.id) return;
-  const by = drag.flat ? (e.clientX - drag.x) / drag.box.width : (drag.y - e.clientY) / drag.box.height;
+  const by = drag.flat ? (e.clientX - drag.x + (drag.el.matches('.round') ? drag.y - e.clientY : 0)) / drag.box.width : (drag.y - e.clientY) / drag.box.height;
   if (!drag.moved && Math.abs(by) * (drag.flat ? drag.box.width : drag.box.height) < 3) return;
   drag.moved = true;
   const p = Math.max(0, Math.min(1, drag.from + by * (e.shiftKey ? 0.2 : 1))), d = drag.el.dataset;
@@ -180,14 +187,14 @@ const LAYERS = { All: () => true, Vocals: (s) => s.part === 'v', Band: (s) => 'g
 const plugRow = (s, p) => `<button class="${p.fault ? 'fault' : p.on ? '' : 'off'}" ${p.fault ? `data-rack="${s.id}"` : `data-window="${p.id}"`} title="${p.fault ? 'Something went wrong. Look in the Rack' : 'Open its window'}">${esc(p.name)}${p.fault ? ' !' : ''}</button>`;
 const plugList = (s) => { const n = s.plugins.length; return s.plugins.slice(0, n > 4 ? 3 : 4).map((p) => plugRow(s, p)).join('') + (n > 4 ? `<button class="add" data-rack="${s.id}">${n - 3} more</button>` : n < 4 ? `<button class="add" data-rack="${s.id}" aria-label="${esc(s.name)} plugins">${n ? '+' : '+ Plugin'}</button>` : ''); };
 const stripHtml = (s) => `<section class="strip ${cls(s)}" aria-label="${esc(s.name)}">
-  <button class="name" data-rack="${s.id}">${esc(s.name)}</button>
   <div class="plugs">${plugList(s)}</div>
   <div class="mini"><span>${s.dry ? 'Plugins off' : 'Plugins'}</span><b class="${s.ms > 0.05 ? 'amber' : ''}">${ms(s.ms)}</b></div>
-  ${pan(s)}
   ${fader(s.id + '/fader', s.fader, s.name, meter(s.id, 2) + (s.stereo ? meter(s.id, 3) : '') + squash(s))}
+  ${panKnob(s)}
   ${reading(s.id + '/fader', s.fader, s.name)}
   <div class="chip" data-chip="${s.id}">&nbsp;</div>
   <div class="ms"><button class="mute" data-flip="${s.id}/mute" aria-pressed="${s.mute}" aria-label="Mute ${esc(s.name)}">M</button>${S.soloOut >= 0 ? `<button class="solo" data-flip="${s.id}/solo" aria-pressed="${s.solo}" aria-label="Solo ${esc(s.name)}">S</button>` : ''}</div>
+  <button class="name" data-rack="${s.id}">${esc(s.name)}</button>
 </section>`;
 const drawMix = () => {
   const fxOff = S.fx.every((s) => s.mute), dry = all().every((s) => s.dry || !s.plugins.length) && all().some((s) => s.dry);
@@ -206,7 +213,6 @@ const drawMix = () => {
 const allDry = () => all().some((s) => s.dry) && all().every((s) => s.dry || !s.plugins.length);
 const route = (s) => `<div class="route ${s.in < 0 || s.out < 0 ? 'amber' : ''}">${s.in < 0 ? 'No input' : inName(s)} \u2192 ${s.out < 0 ? 'nowhere' : outName(s)}</div>`;
 const rackStrip = (s) => `<section class="strip ${cls(s)}" aria-label="${esc(s.name)}">
-  <button class="name" data-rack="${s.id}">${esc(s.name)}</button>
   ${route(s)}
   <div class="plugs">${plugList(s)}</div>
   <div class="mini"><span>${s.dry ? 'Plugins off' : 'Plugins'}</span><b class="${s.ms > 0.05 ? 'amber' : ''}">${ms(s.ms)}</b></div>
@@ -214,6 +220,7 @@ const rackStrip = (s) => `<section class="strip ${cls(s)}" aria-label="${esc(s.n
   ${reading(s.id + '/fader', s.fader, s.name)}
   <div class="chip" data-chip="${s.id}">&nbsp;</div>
   <div class="ms"><button class="mute" data-flip="${s.id}/mute" aria-pressed="${s.mute}" aria-label="Mute ${esc(s.name)}">M</button><button class="solo" data-flip="${s.id}/dry" aria-pressed="${s.dry}" aria-label="${esc(s.name)} plugins off">DRY</button></div>
+  <button class="name" data-rack="${s.id}">${esc(s.name)}</button>
 </section>`;
 const drawRacks = () => { const worst = cardMs() + slowest();
   return `<div class="scenebar"><span class="soft">Scene</span>${S.scenes.map((s) => `<button class="${s.id === S.sceneNow ? 'on' : ''}" data-scene="${s.id}">${esc(s.name)}</button>`).join('') || '<span class="soft">None saved yet. Get the plugins right, then save them in Scenes.</span>'}</div>
@@ -244,8 +251,7 @@ const splitHtml = (s) => { const f = s.split.freq, side = (n) => s.plugins.filte
   return `<section class="split" aria-label="Split"><div class="row"><b>Split in two</b><div class="seg"><button class="small" data-freq="0" aria-pressed="${!f}">Side by side</button><button class="small" data-freq="1" aria-pressed="${f}">By frequency</button></div><button class="small end" data-do="unsplit">Remove split</button></div>
     ${[1, 2].map((n) => `<div class="side"><div class="row"><b style="color:var(--col)">${f ? ['', 'Lows', 'Highs'][n] : ['', 'A', 'B'][n]}</b><div class="grow">${slide(`${s.id}/lane/${n - 1}`, s.split.levels[n - 1], 'Level', cls(s))}</div></div>${side(n).map(laneRow).join('')}${room ? `<button class="small add" data-do="add" data-lane="${n}">Add plugin${side(n).length || f ? '' : '. Empty is the plain sound'}</button>` : ''}</div>`).join('')}
     ${f ? range(s.id + '/hz', s.split.hz, 'Split at', 40, 8000, 'log') : ''}</section>`; };
-const knobSvg = (v) => { const a = (t) => (135 + 270 * t) * Math.PI / 180, pt = (t, r = 30) => `${(40 + r * Math.cos(a(t))).toFixed(1)} ${(40 + r * Math.sin(a(t))).toFixed(1)}`, big = v * 270 > 180 ? 1 : 0;
-  return `<svg width="92" height="84" viewBox="0 0 80 74" aria-hidden="true"><path d="M${pt(0)}A30 30 0 1 1 ${pt(1)}" stroke="#33333f" stroke-width="6" stroke-linecap="round" fill="none"/>${v > 0.004 ? `<path d="M${pt(0)}A30 30 0 ${big} 1 ${pt(v)}" stroke="var(--col)" stroke-width="6" stroke-linecap="round" fill="none"/>` : ''}<circle cx="40" cy="40" r="21" fill="#2a2a35"/><path d="M40 40L${pt(v, 17)}" stroke="#fff" stroke-width="3" stroke-linecap="round"/></svg>`; };
+const knobSvg = (v) => `<svg width="92" height="84" viewBox="0 0 80 74" aria-hidden="true"><path class="track" d="${arc(31, 0, 1, 40)}"/>${v > 0.004 ? `<path class="lit" d="${arc(31, 0, v, 40)}"/>` : ''}<circle cx="40" cy="40" r="23" fill="url(#metal)"/><path class="hand" d="M40 30V20" transform="rotate(${270 * v - 135} 40 40)"/></svg>`;
 const knobHtml = (s, k, i) => k.targets.length ? `<div class="knob" tabindex="0" role="slider" aria-label="${esc(k.name)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(k.value * 100)}" data-knob="${s.id}/knob/${i}">${knobSvg(k.value)}<b>${esc(k.name)}</b><span class="soft">${esc(k.targets[0].now ?? '')}${k.targets.length > 1 ? ` +${k.targets.length - 1}` : ''}</span><button class="small" data-editknob="${i}">Edit</button></div>`
   : `<button class="knob empty" data-editknob="${i}">Set up<br>knob ${i + 1}</button>`;
 const drawRack = () => {
@@ -284,7 +290,7 @@ const drawMonitors = () => {
   const m = S.mixes[mix];
   return `<div class="tabs">${S.mixes.map((x, i) => `<button data-mix="${i}" aria-pressed="${i === mix}"><b>${esc(x.name)}</b><small>${x.out < 0 ? 'No output' : 'Output ' + (x.out + 1)}${x.mute ? ', muted' : ''}</small></button>`).join('')}<button data-do="phones" style="flex:none;width:130px;text-align:center" class="${S.phones ? 'on' : ''}">Phones<small>${S.phones ? 'On' : 'Off'}</small></button></div>
   <div class="row grow" style="align-items:stretch;gap:12px;min-height:0"><section class="panel grow col"><div class="row"><h2>What ${esc(m.name)} hears</h2><span class="soft">These only change this mix. Mutes are shared with the PA. Tap MINE on what\u2019s ${esc(m.name)}\u2019s own.</span></div>
-    <div class="strips">${sources().map((s) => `<div class="strip ${cls(s)}"><button class="name" data-rack="${s.id}">${esc(s.name)}</button>${fader(`${s.id}/send/${mix}`, s.sends[mix], `${s.name} in ${m.name}'s mix`, meter(s.id, 2))}${reading(`${s.id}/send/${mix}`, s.sends[mix], s.name)}${s.part === 'f' ? '<div class="chip" style="min-height:40px">&nbsp;</div>' : `<button class="minebtn" data-mine="${s.id}" aria-pressed="${m.mine.includes(s.id)}">MINE</button>`}</div>`).join('')}</div></section>
+    <div class="strips">${sources().map((s) => `<div class="strip ${cls(s)}">${fader(`${s.id}/send/${mix}`, s.sends[mix], `${s.name} in ${m.name}'s mix`, meter(s.id, 2))}${reading(`${s.id}/send/${mix}`, s.sends[mix], s.name)}${s.part === 'f' ? '<div class="chip" style="min-height:40px">&nbsp;</div>' : `<button class="minebtn" data-mine="${s.id}" aria-pressed="${m.mine.includes(s.id)}">MINE</button>`}<button class="name" data-rack="${s.id}">${esc(s.name)}</button></div>`).join('')}</div></section>
   <aside class="col scroll" style="width:330px;flex:none"><section class="panel grow col" style="gap:8px"><h2>Auto recipe</h2><span class="soft">How loud each is against the others. AUTO builds this at soundcheck, unless Learn has saved a mix for this speaker.</span>
       ${Object.entries(RECIPE).map(([k, t]) => stepper(t, m.recipe[k], `data-recipe="${k}"`)).join('')}
       <div class="row" style="margin-top:auto"><button class="go grow" data-do="buildMix">Build this mix</button><button data-do="buildAll">Build all</button></div></section>
@@ -494,8 +500,11 @@ const foot = () => {
   $('#foot').innerHTML = `<button id="sound" data-do="sound" class="${S.sound ? '' : 'go'}" aria-pressed="${S.sound}">${S.sound ? 'SOUND IS ON' : 'TURN SOUND ON'}</button>${S.host ? `<button data-do="dry" aria-pressed="${allDry()}" class="${allDry() ? 'on' : ''}">ALL DRY</button>` : '<button id="autobtn" data-view="Soundcheck">AUTO</button>'}<button id="undo" data-do="undo" ${S.undo ? '' : 'disabled'}>Undo</button><span aria-live="polite">${esc(message || (S.sound ? '' : S.host ? 'Nothing goes back to the desk until you turn the sound on.' : 'The band can\u2019t hear anything until you turn the sound on.'))}</span><button class="stop" data-do="stop">STOP</button>`;
   document.body.classList.toggle('locked', locked);
 };
+const peaks = {};       // the line that hangs above each meter, falling 6 dB a second
+let painted = 0;
 const paint = () => {
   if (!M) return;
+  const now = performance.now(), fall = Math.min(1, (now - painted) / 1000) * 6; painted = now;
   paintCheck();
   const t = M.tape, flag = $('#tapeflag'), say2 = t.recording ? `<b class="recflag">REC ${clock(t.at)}</b>` : t.playing ? `<b class="amber">PLAYING ${clock(t.at)}</b>` : M.tune ? '<b class="amber">TUNING</b>' : checkOn() ? '<b class="ok">SOUNDCHECK</b>' : '';
   const td = $('#tdone'); if (td && M.tune) { td.style.width = Math.round(100 * M.tune.done) + '%'; $('.prompt .over').textContent = STAGES[M.tune.stage]; }
@@ -503,7 +512,7 @@ const paint = () => {
   const tc = $('#tclock'); if (tc) tc.textContent = clock(t.recording || t.playing ? t.at : 0);
   const sk = $('#tseek'); if (sk && !held && document.activeElement !== sk) sk.value = t.at;
   $$('[data-off]').forEach((el) => { const v = M.off?.[el.dataset.off]; el.textContent = v == null ? '' : Math.abs(v) < 1.5 ? 'on target' : `${Math.abs(v).toFixed(1)} dB ${v < 0 ? 'low' : 'high'}`; });
-  $$('[data-meter]').forEach((el) => { const [id, n] = el.dataset.meter.split(':'); el.style.transform = `scaleY(${1 - Math.max(0, Math.min(1, ((M.strips[id]?.[n] ?? -100) + 60) / 60))})`; });
+  $$('[data-meter]').forEach((el) => { const [id, n] = el.dataset.meter.split(':'); const v = M.strips[id]?.[n] ?? -100, top = peaks[el.dataset.meter] = Math.max(v, (peaks[el.dataset.meter] ?? -100) - fall); el.style.transform = `scaleY(${1 - Math.max(0, Math.min(1, (v + 60) / 60))})`; const u = el.nextElementSibling; u.style.bottom = Math.min(99, (top + 60) / 0.6) + '%'; u.className = top <= -59 ? 'none' : top > -3 ? 'bad' : top > -10 ? 'warn' : ''; });
   $$('[data-num]').forEach((el) => { const [id, n] = el.dataset.num.split(':'), v = M.strips[id]?.[n] ?? -100; el.textContent = v < -70 ? '\u2013' : db(v); });
   $$('[data-lev]').forEach((el) => { el.style.clipPath = `inset(0 ${100 - 100 * Math.max(0, Math.min(1, ((M.ins[el.dataset.lev] ?? -100) + 60) / 60))}% 0 0)`; });
   $$('[data-lim]').forEach((el) => { const v = M.strips[el.dataset.lim]?.[4] ?? 0; el.textContent = v < -0.3 ? `Held back ${Math.abs(v).toFixed(0)} dB` : ''; });
