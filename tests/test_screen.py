@@ -111,6 +111,24 @@ def test_a_level_box_can_be_cancelled_while_its_empty(app, page):  # noqa: F811
     assert app.wait(lambda: app.strip("ch1")["fader"] == -6)
 
 
+def test_the_names_under_the_outputs_mute_them_one_at_a_time(app, page):  # noqa: F811
+    first = app.state()["mixes"][0]["id"]
+    muted = lambda: [x["id"] for x in [*app.state()["mixes"], app.state()["main"]] if x["mute"]]  # noqa: E731
+    colour = lambda i: page.locator(f'.outs [data-flip="{i}/mute"]').evaluate("e => getComputedStyle(e).backgroundImage + getComputedStyle(e).backgroundColor")  # noqa: E731
+    plain = colour("main")
+    page.click('.outs [data-flip="main/mute"]')
+    assert app.wait(lambda: muted() == ["main"])
+    page.wait_for_selector('.outs [data-flip="main/mute"][aria-pressed=true]')
+    red = colour("main")
+    assert red != plain and colour(first) != red
+    page.click(f'.outs [data-flip="{first}/mute"]')
+    assert app.wait(lambda: muted() == [first, "main"])
+    page.click('.outs [data-flip="main/mute"]')
+    assert app.wait(lambda: muted() == [first])
+    page.click("#undo")
+    assert app.wait(lambda: muted() == [first, "main"])
+
+
 def test_add_a_plugin_save_and_switch_scenes(app, page):  # noqa: F811
     page.click('.name[data-rack="ch1"]')
     page.click("[data-do=add]")

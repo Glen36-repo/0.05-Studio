@@ -198,14 +198,16 @@ const stripHtml = (s) => `<section class="strip ${cls(s)}" aria-label="${esc(s.n
   <div class="ms"><button class="mute" data-flip="${s.id}/mute" aria-pressed="${s.mute}" aria-label="Mute ${esc(s.name)}">M</button>${S.soloOut >= 0 ? `<button class="solo" data-flip="${s.id}/solo" aria-pressed="${s.solo}" aria-label="Solo ${esc(s.name)}">S</button>` : ''}</div>
   <button class="name" data-rack="${s.id}">${esc(s.name)}</button>
 </section>`;
+// The name under an output's fader mutes it. Its plugins are in the Rack, a monitor's mix in Monitors.
+const plate = (s) => `<button class="who" data-flip="${s.id}/mute" aria-pressed="${s.mute}" aria-label="Mute ${esc(s.name)}" title="${s.mute ? 'Muted. Tap to turn it back on' : 'Tap to mute'}">${esc(s.name)}</button>`;
 const drawMix = () => {
   const fxOff = S.fx.every((s) => s.mute), dry = all().every((s) => s.dry || !s.plugins.length) && all().some((s) => s.dry);
   return `<div class="scenebar"><span class="soft">Scene</span>${S.scenes.map((s) => `<button class="${s.id === S.sceneNow ? 'on' : ''}" data-scene="${s.id}">${esc(s.name)}</button>`).join('') || '<span class="soft">None saved yet. Set a mix up, then save it in Scenes.</span>'}
     <div class="seg end">${Object.keys(LAYERS).map((l) => `<button data-layer="${l}" aria-pressed="${l === layer}">${l}</button>`).join('')}</div></div>
   <div class="row grow" style="align-items:stretch;gap:12px;min-height:0"><div class="strips">${sources().filter(LAYERS[layer]).map(stripHtml).join('')}</div>
   <aside class="panel outs col" aria-label="Outputs" style="padding:12px"><h2 style="font-size:15px">Outputs</h2>
-    <div class="set">${S.mixes.map((m, i) => `<div class="o">${reading(m.id + '/fader', m.fader, m.name)}${fader(m.id + '/fader', m.fader, m.name + ' monitor', meter(m.id, 2))}<button class="who" data-mix="${i}">${esc(m.name)}</button></div>`).join('')}
-    <div class="m">${reading('main/fader', S.main.fader, 'Main')}${fader('main/fader', S.main.fader, 'Main', meter('main', 2) + meter('main', 3) + squash(S.main))}<button class="who" data-rack="main">MAIN</button></div></div>
+    <div class="set">${S.mixes.map((m, i) => `<div class="o">${reading(m.id + '/fader', m.fader, m.name)}${fader(m.id + '/fader', m.fader, m.name + ' monitor', meter(m.id, 2))}${plate(m)}</div>`).join('')}
+    <div class="m">${reading('main/fader', S.main.fader, 'Main')}${fader('main/fader', S.main.fader, 'Main', meter('main', 2) + meter('main', 3) + squash(S.main))}${plate(S.main)}</div></div>
     <div><span class="soft">Groups</span>${S.groups.map((g, i) => slide('group/' + i, g.level, g.name, 'vgf'[i])).join('')}</div>
     <div class="keys"><button data-do="mutefx" aria-pressed="${fxOff}" class="${fxOff ? 'on' : ''}">Mute FX</button><button data-do="tap">Tap ${Math.round(S.bpm)}</button><button data-do="dry" aria-pressed="${dry}" class="${dry ? 'on' : ''}">Plugins off</button></div>
   </aside></div>`;
