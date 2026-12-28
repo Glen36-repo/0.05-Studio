@@ -28,11 +28,11 @@ const act = async (what, args = {}) => {
 // Fader moves are gathered up and sent 30 times a second.
 const waiting = new Map();
 let sending = false;
-const set = (at, to) => { waiting.set(at, to); if (!sending) send(); };
+const set = (at, to, glide) => { waiting.set(at, { at, to, ...(glide && { glide }) }); if (!sending) send(); };
 const send = async () => {
   sending = true;
   while (waiting.size) {
-    const list = [...waiting].map(([at, to]) => ({ at, to }));
+    const list = [...waiting.values()];
     waiting.clear();
     const r = await post('/api/set', list);
     if (!r.ok) say(r.error);
@@ -91,9 +91,9 @@ const keep = (at, v) => {              // our own copy, so it shows straight awa
   if (what === 'send') s.sends[n] = v; else if (what === 'fx') s.fx[n] = v; else if (what === 'lane') s.split.levels[n] = v; else if (what === 'hz') s.split.hz = v; else if (what === 'knob') s.knobs[n].value = v; else s[what] = v;
 };
 const levelOf = (at) => { const [id, what, n] = at.split('/'); if (id === 'group') return S.groups[what].level; const s = byId(id); return what === 'send' ? s.sends[n] : what === 'fx' ? s.fx[n] : what === 'lane' ? s.split.levels[n] : what === 'hz' ? s.split.hz : what === 'knob' ? s.knobs[n].value : s[what]; };
-const moveTo = (at, v) => {
+const moveTo = (at, v, glide) => {
   v = Math.max(OFF, Math.min(10, v));
-  set(at, v); showLevel(at, v);
+  set(at, v, glide); showLevel(at, v);
 };
 const showLevel = (at, v) => {
   keep(at, v);
@@ -124,6 +124,11 @@ document.addEventListener('pointerdown', (e) => {
   const el = e.target.closest('[data-fader],[data-pan],[data-range],[data-knob]');
   held = true;
   if (!el || e.button || e.target.closest('[data-type],.knob button')) return;
+  if (e.ctrlKey && (el.dataset.fader || el.dataset.pan)) {     // Ctrl and click: 0 dB, or the centre
+    if (locked) return;
+    if (el.dataset.pan) panTo(el.dataset.pan, 0); else moveTo(el.dataset.fader, 0, 0.5);
+    return;
+  }
   el.setPointerCapture(e.pointerId);
   const box = (el.matches('.slide,.pan:not(.round)') ? $('i', el) : el).getBoundingClientRect(), d = el.dataset;
   drag = { el, id: e.pointerId, x: e.clientX, y: e.clientY, box, flat: el.matches('.slide,.pan'), from: d.fader ? toPos(levelOf(d.fader)) : d.pan ? (byId(d.pan).pan + 1) / 2 : d.knob ? levelOf(d.knob) : RANGE.pos(levelOf(d.range), +d.lo, +d.hi, d.log), moved: false };
@@ -186,7 +191,9 @@ document.addEventListener('keydown', (e) => {
 
 //---------------------------------------------------------------- Mix
 const LAYERS = { All: () => true, Vocals: (s) => s.part === 'v', Band: (s) => 'gbdo'.includes(s.part), FX: (s) => s.part === 'f' };
-const plugRow = (s, p) => `<button class="${p.fault ? 'fault' : p.on ? '' : 'off'}" ${p.fault ? `data-rack="${s.id}"` : `data-window="${p.id}"`} title="${p.fault ? 'Something went wrong. Look in the Rack' : 'Open its window'}">${esc(p.name)}${p.fault ? ' !' : ''}</button>`;
+// The light switches a plugin off and on, and it stays where it is with its settings. The name opens its window.
+const plugRow = (s, p) => p.fault ? `<button class="fault" data-rack="${s.id}" title="Something went wrong. Look in the Rack">${esc(p.name)} !</button>`
+  : `<div class="plug ${p.on ? '' : 'off'}"><button class="light" role="switch" aria-checked="${p.on}" aria-label="${esc(p.name)} on" data-slot="${p.id}" data-on="${p.on ? 0 : 1}" title="${p.on ? 'Tap to switch it off. It keeps its place and settings' : 'Off. Tap to switch it on'}"></button><button data-window="${p.id}" title="Open its window">${esc(p.name)}</button></div>`;
 const plugList = (s) => { const n = s.plugins.length; return s.plugins.slice(0, n > 4 ? 3 : 4).map((p) => plugRow(s, p)).join('') + (n > 4 ? `<button class="add" data-rack="${s.id}">${n - 3} more</button>` : n < 4 ? `<button class="add" data-rack="${s.id}" aria-label="${esc(s.name)} plugins">${n ? '+' : '+ Plugin'}</button>` : ''); };
 const stripHtml = (s) => `<section class="strip ${cls(s)}" aria-label="${esc(s.name)}">
   <div class="plugs">${plugList(s)}</div>

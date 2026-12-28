@@ -129,6 +129,43 @@ def test_the_names_under_the_outputs_mute_them_one_at_a_time(app, page):  # noqa
     assert app.wait(lambda: muted() == [first, "main"])
 
 
+def test_ctrl_and_click_sets_a_fader_to_0_and_a_pan_to_the_centre(app, page):  # noqa: F811
+    app.set(ch1__fader=-100, ch1__pan=0.6, main__fader=-20)
+    page.wait_for_function("document.querySelector('[data-db=\"main/fader\"]').textContent.includes('20')")
+    page.click('[data-fader="ch1/fader"]', modifiers=["Control"])
+    assert app.wait(lambda: app.strip("ch1")["fader"] == 0)
+    page.click('[data-fader="main/fader"]', modifiers=["Control"])
+    assert app.wait(lambda: app.state()["main"]["fader"] == 0)
+    page.click('[data-pan="ch1"]', modifiers=["Control"])
+    assert app.wait(lambda: app.strip("ch1")["pan"] == 0)
+    page.click("nav [data-view=Monitors]")
+    page.click('[data-fader="ch1/send/0"]', modifiers=["Control"])
+    assert app.wait(lambda: app.strip("ch1")["sends"][0] == 0)
+    page.click("#undo")
+    assert app.wait(lambda: app.strip("ch1")["sends"][0] == -100)
+    app.do("lock", on=True)
+    page.wait_for_function("locked === true")
+    page.click('[data-fader="ch2/send/0"]', modifiers=["Control"], force=True)
+    time.sleep(0.5)
+    assert app.strip("ch2")["sends"][0] == -100
+
+
+def test_a_plugins_light_on_mix_switches_it_off_and_on(app, page):  # noqa: F811
+    page.click('.name[data-rack="ch1"]')
+    page.click("[data-do=add]")
+    page.fill("dialog input", "kit")
+    page.click("dialog [data-plugin]")
+    assert app.wait(lambda: len(app.strip("ch1")["plugins"]) == 1)
+    was = app.strip("ch1")["plugins"][0]
+    page.click("nav [data-view=Mix]")
+    for on in (False, True):
+        page.click(".plug .light")
+        assert app.wait(lambda: app.strip("ch1")["plugins"][0]["on"] is on)
+        page.wait_for_selector(f".plug .light[aria-checked={str(on).lower()}]")
+    now = app.strip("ch1")["plugins"]
+    assert len(now) == 1 and now[0]["id"] == was["id"]
+
+
 def test_add_a_plugin_save_and_switch_scenes(app, page):  # noqa: F811
     page.click('.name[data-rack="ch1"]')
     page.click("[data-do=add]")

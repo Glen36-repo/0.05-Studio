@@ -4,6 +4,8 @@
 - Cancel works in the small windows while the box is empty. On a channel that was off, "Level in dB" asked for a number and wouldn't close (Glen, 28/12/2026).
 - Tap a name under the output faders on Mix to mute that output on its own: Main or any monitor. It goes red, and another tap brings it back. Main's plugins are in the Rack, and a monitor's mix is in Monitors.
 - With Main muted, a recording of the main output is silent too.
+- Tap the light beside a plugin's name on Mix to switch it off or on. It keeps its place and its settings. The name still opens its window.
+- Ctrl and click a fader or pan sets it to 0 dB, or the centre (Glen, 28/12/2026).
 
 ## 0.13.0
 **A nicer look** (Glen, 28/12/2026), on every screen.
