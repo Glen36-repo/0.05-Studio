@@ -1,5 +1,15 @@
 # Changes
 
+## 0.13.0
+**A nicer look** (Glen, 28/12/2026), on every screen.
+- Metal faders, metal knobs, and strips tinted in each part's colour, with the name on a plate at the bottom. Tap the name for its plugins, as before.
+- Meters go from green through yellow to orange and red, with their own scale beside them and a line that hangs at the peak. Faders have more marks.
+- Pan on Mix is a round knob, lit from the middle. Drag it sideways or up and down, and double-click for the centre.
+- A light on each plugin shows if it's on.
+- In a short window the mutes and names stay in sight, and the plugin list scrolls.
+- The program brings its own lettering (Inter and JetBrains Mono), so it looks the same on every PC.
+- Nothing about the sound has changed. The phone page looks the same as before.
+
 ## 0.12.0
 **PC sound: Spotify and anything else Windows plays, on its own channel** (Glen, 28/12/2026).
 - While the mixer is open the Studio 192 takes no other sound from the PC, so Spotify was silent. Setup > Inputs > Add PC sound gives it a stereo channel with a fader, mute, plugins, and a send to each monitor.

@@ -1,5 +1,15 @@
 # Plugin Host changes
 
+## 0.3.0
+**A nicer look** (Glen, 28/12/2026), on every screen.
+- Metal faders, metal knobs, and strips tinted in each part's colour, with the name on a plate at the bottom. Tap the name for its plugins, as before.
+- Meters go from green through yellow to orange and red, with their own scale beside them and a line that hangs at the peak. Faders have more marks.
+- A light on each plugin shows if it's on.
+- In a short window the mutes and names stay in sight, and the plugin list scrolls.
+- The program brings its own lettering (Inter and JetBrains Mono), so it looks the same on every PC.
+- Updates always pick the highest version, whatever order GitHub lists them in.
+- Nothing about the sound has changed.
+
 ## 0.2.0
 **A health bar along the top** (Glen, 28/12/2026), on every screen.
 - How much of its time the PC is using for the sound, on average, with a white line at the slowest moment since Reset. Over 100% is a dropout.
