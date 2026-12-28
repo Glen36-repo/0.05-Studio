@@ -44,7 +44,7 @@ def test_picked_as_an_input_and_kept(app):  # noqa: F811
     assert app.strip("ch2")["stereo"]                           # always both sides
     app.ok("edit", id="ch3", **{"in": 90})
     assert app.strip("ch3")["in"] == 63
-    app.wait(lambda: json.loads((app.data / "session.json").read_text())["inputs"][1]["in"] == 100)
+    assert app.wait(lambda: (app.data / "session.json").exists() and json.loads((app.data / "session.json").read_text())["inputs"][1]["in"] == 100)
     app.kill()
     app.start()
     assert app.strip("ch2")["in"] == 100
