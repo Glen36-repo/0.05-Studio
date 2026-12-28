@@ -88,6 +88,6 @@ def test_it_gives_up_after_a_few(live):
 
 
 def test_a_normal_open_starts_with_the_sound_off(live):
-    assert not live.state()["sound"] and json.loads((live.data / "running.json").read_text())["sound"] is False
+    assert not live.state()["sound"] and live.wait(lambda: json.loads((live.data / "running.json").read_text())["sound"] is False, 3)
     live.ok("sound", on=True)
     assert live.wait(lambda: json.loads((live.data / "running.json").read_text())["sound"], 3)

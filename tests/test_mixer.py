@@ -77,8 +77,11 @@ class App:
     def wait(self, f, secs=10):
         end = time.time() + secs
         while time.time() < end:
-            if f():
-                return True
+            try:
+                if f():
+                    return True
+            except (FileNotFoundError, PermissionError):    # a file it's still saving: Windows won't open one as it's swapped
+                pass
             time.sleep(0.05)
         return False
 
