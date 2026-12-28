@@ -1,5 +1,8 @@
 # Plugin Host changes
 
+## 0.5.0 (unreleased)
+- **Auto Mix Live 0.9.0 works the desk side of the racks** (Glen, 28/12/2026): its Plugins button swaps a channel for its way back in Main, and goes back to dry if this program stops. Nothing changed in here but the words: Setup's "On the desk" steps now leave each channel as it is and have the way back start out of Main, with its effect sends off.
+
 ## 0.4.0 (28/12/2026)
 - **The band's tablet can work the racks** (Glen, 28/12/2026). Turn on Tablet in Setup, press Add a tablet, and type the PIN on it. It's off until you do that, and only answers on your own network.
 - From the tablet: levels, mutes, big knobs, any plugin's settings, plugins on and off, A and B, dry, all dry, and Undo. It can't turn the sound on or off, add or take out plugins, or change limits and patching. Lock stops it.
