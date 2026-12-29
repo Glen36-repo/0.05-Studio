@@ -32,7 +32,7 @@ public:
     bool claudeMayChange() { const juce::ScopedLock l (lock); return claudeMay; }
     void tell (const juce::String& did);                 // shows Glen what Claude just did
     void saveNow();
-    juce::String whyNotClose() { const juce::ScopedLock l (lock); return soundIsOn() || soundBackBy != 0 ? "Turn the sound off first" : tape.recording() ? "Stop recording first" : tape.playing() ? "Stop playing first" : tuning ? "Wait for the tuning to finish first" : ""; }
+    juce::String whyNotClose() { const juce::ScopedLock l (lock); return soundIsOn() || soundBackBy != 0 ? "Turn the sound off first" : tape.recording() ? "Stop recording first" : tape.playing() ? "Stop playing first" : tuning ? "Wait for the tuning to finish first" : delaying ? "Wait a second: it's timing the USB delay" : ""; }
     void aboutToClose (bool yes) { leaving = yes; }      // for an update: nothing may start
     juce::var asItIs();                                  // {sound, locked, phones}, for opening again after a crash
     void comeBack (const juce::var& was, const juce::String& crashedIn);
@@ -144,6 +144,20 @@ private:
         juce::uint32 moved = 0;
         std::future<std::vector<tune::Heard>> work;
     };
+    struct DelayRun                                      // while the USB delay is being timed (the Plugin Host)
+    {
+        std::unique_ptr<Probe> probe;
+        int ch = -1, at = -1, buffer = 0, burst = 0;
+        double rate = 48000;
+        juce::uint32 moved = 0;
+    };
+    std::unique_ptr<DelayRun> delaying;
+    juce::var usbDelay;                                  // the last one timed: ms, samples, ch, buffer, rate. Void until then
+    juce::String usbSaid;
+    juce::String startDelay (const juce::String& id);
+    void mindDelay();
+    void endDelay (const juce::String& why);
+    juce::var usbState() const;
     juce::var actTune (const juce::var&);
     juce::String startTune (const juce::String& id, int side, const juce::String& what, bool fresh);
     void playTune (std::vector<float>, float db);

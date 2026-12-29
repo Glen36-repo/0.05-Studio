@@ -6,7 +6,7 @@
 class PretendCard : public juce::AudioIODevice, private juce::Thread
 {
 public:
-    PretendCard (const juce::String& name, const juce::File& f) : AudioIODevice (name, "Pretend"), Thread ("pretend card"), off (f), room (f.getSiblingFile ("room-on")) {}
+    PretendCard (const juce::String& name, const juce::File& f) : AudioIODevice (name, "Pretend"), Thread ("pretend card"), off (f), room (f.getSiblingFile ("room-on")), loop (f.getSiblingFile ("loop-on")) {}
     ~PretendCard() override { close(); }
     static constexpr int ins = 26, outs = 32;
     juce::StringArray names (const char* what, int n) const { juce::StringArray a; for (int i = 1; i <= n; ++i) a.add (juce::String (what) + " " + juce::String (i)); return a; }
@@ -37,14 +37,18 @@ private:
         juce::Random rnd (5);
         // With a file called room-on there, the band is quiet and the mics hear the speakers: a tuning mic on input 9 with a boomy
         // 125 Hz, and each singer's mic its own monitor (outputs 3 to 5), keenest at 2500 Hz.
-        bool inRoom = false;
+        bool inRoom = false, looped = false;
+        // With a file called loop-on there, outputs 9 and up come back in on the same number, as a desk channel on USB with its
+        // Digital Send on Pre does: loopLate samples late, on top of the block the card itself takes.
+        std::vector<std::vector<float>> ring ((size_t) juce::jmin (ins, outs), std::vector<float> ((size_t) loopLate, 0.0f));
+        int ringAt = 0;
         std::vector<std::vector<float>> late (4, std::vector<float> (400, 0.0f));
         const auto boom = tune::Biquad::peak ({ 125, 9, 3 }, rate), keen = tune::Biquad::peak ({ 2500, 14, 8 }, rate);
         double mem[4][2] {};
         double t = 0, next = juce::Time::getMillisecondCounterHiRes();
         for (int n = 0; ! threadShouldExit(); ++n)
         {
-            if (n % 50 == 0) inRoom = room.exists();
+            if (n % 50 == 0) { inRoom = room.exists(); looped = loop.exists(); }
             if (n % 50 == 0) while (off.exists() && ! threadShouldExit()) sleep (50);       // goes quiet and says nothing, as real ones can
             for (int i = 0; i < size; ++i, t += 1 / rate)
             {
@@ -75,6 +79,14 @@ private:
                     for (int c = 3; c < 8; ++c) in.setSample (c, i, 0);
                     roomAt = (roomAt + 1) % 400;
                 }
+            if (looped)
+                for (int i = 0; i < size; ++i, ringAt = (ringAt + 1) % loopLate)
+                    for (size_t c = 8; c < ring.size(); ++c)
+                    {
+                        float& spot = ring[c][(size_t) ringAt];
+                        in.setSample ((int) c, i, spot);
+                        spot = out.getSample ((int) c, i);
+                    }
             cb->audioDeviceIOCallbackWithContext (in.getArrayOfReadPointers(), ins, out.getArrayOfWritePointers(), outs, size, {});
             next += 1000.0 * size / rate;
             const double left = next - juce::Time::getMillisecondCounterHiRes();
@@ -82,7 +94,8 @@ private:
             else if (left < -200) next = juce::Time::getMillisecondCounterHiRes();
         }
     }
-    const juce::File off, room;                          // off: there while the card is switched off
+    const juce::File off, room, loop;                    // off: there while the card is switched off
+    static constexpr int loopLate = 172;
     int roomAt = 0;
     double rate = 48000;
     int size = 128;

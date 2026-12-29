@@ -40,6 +40,27 @@ def test_a_bad_plugin_leaves_the_dry_vocal(host):
     assert host.strip("ch1")["dry"] and host.out("ch1") > -30 and before > -40
 
 
+def test_times_the_usb_delay(host):
+    """Hiss down a rack's way back, listened for on the same channel coming in. The pretend desk only sends it back with loop-on."""
+    assert host.state()["usb"] == {"running": False, "said": ""}
+    host.ok("delay")
+    assert host.wait(lambda: not host.state()["usb"]["running"] and host.state()["usb"]["said"], 8)
+    u = host.state()["usb"]
+    assert "Nothing came back on channel 26" in u["said"] and "ms" not in u
+    (host.data / "loop-on").write_text("")
+    time.sleep(1.0)
+    host.ok("delay")
+    assert host.wait(lambda: host.state()["usb"].get("ms") is not None, 8)
+    u = host.state()["usb"]
+    assert (u["samples"], u["ms"], u["ch"], u["buffer"], u["said"]) == (300, 6.25, 25, 128, "")       # the card's block of 128, and 172 more
+    assert -1 < u["backDb"] < 1
+    assert host.out("ch1") < -90                                       # it never came on
+    host.ok("sound", on=True)
+    r = host.do("delay")
+    assert not r["ok"] and "sound off" in r["error"]
+    assert not host.do("delay", id="nobody")["ok"]
+
+
 def test_two_racks_never_share_a_way_back(host):
     r = host.do("edit", id="ch2", out=25)
     assert not r["ok"] and "STEW" in r["error"]

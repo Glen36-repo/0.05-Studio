@@ -313,6 +313,7 @@ void Mixer::timerCallback()
     old.clear();
     takeFrames();
     mindTune();
+    mindDelay();
     tape.check();
     if (tape.problem.isNotEmpty()) { const juce::ScopedLock l (lock); note = tape.problem; tape.problem = {}; ++rev; }
     const auto now = juce::Time::getMillisecondCounter();
@@ -552,6 +553,107 @@ void Mixer::closeWindow (const String& id)
     if (auto s = slot (id); w && s && s->fault == Slot::crashed) { w.mapped()->setVisible (false); w.mapped().release(); }   // asking a crashed plugin to close its window can hang
     const juce::ScopedLock l (lock);
     openIds.removeString (id);
+}
+
+//================================================================ the USB delay, timed (the Plugin Host)
+// Quiet noise goes out of a rack's way back and is listened for on the same channel number coming in. A desk channel whose
+// input is USB, with its Digital Send on Pre, sends it straight back, so that is the PC to the desk and back: the same two
+// trips a vocal makes through a rack. Only with the sound off, one output, a tenth of a second at -30 dB.
+String Mixer::startDelay (const String& id)
+{
+    if (delaying) return "It's already timing it";
+    if (! engine.isRunning()) return "The sound card isn't running. Look in Setup.";
+    if (soundIsOn() || soundBackBy != 0) return "Turn the sound off first. The test sound goes down the same way back as a rack";
+    const Node* n = nullptr;
+    for (auto& c : engine.graph().inputs) if (c.strip->out >= 0 && (id.isEmpty() || c.strip->id == id)) { n = &c; break; }
+    if (n == nullptr) return id.isEmpty() ? "No rack has a way back to the desk yet. Set one in Setup" : "That rack has no way back to the desk. Set one in Setup";
+    const int ch = n->strip->out;
+    if (ch >= cardNow["outs"].size() || ch >= cardNow["ins"].size()) return "The sound card has no channel " + String (ch + 1) + " both ways";
+
+    auto d = std::make_unique<DelayRun>();
+    d->ch = ch; d->rate = engine.rate(); d->buffer = engine.block();
+    d->burst = (int) (0.1 * d->rate);
+    auto p = std::make_unique<Probe>();
+    p->out = ch; p->in = { ch };
+    p->play.assign ((size_t) (0.5 * d->rate), 0.0f);     // the noise, then 0.4 s to hear it come back
+    juce::Random rnd (29);
+    const float level = dbGain (-30.0f);
+    const int edge = (int) (0.002 * d->rate);
+    for (int i = 0; i < d->burst; ++i)
+        p->play[(size_t) i] = (rnd.nextFloat() * 2 - 1) * level * juce::jmin (1.0f, (float) i / edge, (float) (d->burst - 1 - i) / edge);
+    p->heard.assign (1, std::vector<float> (p->play.size(), 0.0f));
+    d->probe = std::move (p);
+    d->moved = juce::Time::getMillisecondCounter();
+    const juce::ScopedLock l (lock);
+    delaying = std::move (d);
+    usbSaid = {};
+    engine.probe = delaying->probe.get();
+    ++rev;
+    return {};
+}
+
+void Mixer::endDelay (const String& why)
+{
+    if (! delaying) return;
+    delaying->probe->stop = true;
+    if (engine.isRunning()) { juce::Thread::sleep (12); engine.waitForAudio(); }
+    engine.probe = nullptr;
+    engine.waitForAudio();
+    std::unique_ptr<DelayRun> old;
+    { const juce::ScopedLock l (lock); old = std::move (delaying); usbSaid = why; ++rev; }
+}
+
+void Mixer::mindDelay()
+{
+    if (! delaying) return;
+    auto& d = *delaying;
+    auto& p = *d.probe;
+    if (! engine.isRunning() || ! juce::exactlyEqual (engine.rate(), d.rate) || engine.block() != d.buffer) return endDelay ("The sound card stopped or changed, so it wasn't timed");
+    const auto now = juce::Time::getMillisecondCounter();
+    if (! p.done)
+    {
+        if (const int at = p.at; at != d.at) { d.at = at; d.moved = now; }
+        else if (now - d.moved > 4000) endDelay ("The sound card stopped, so it wasn't timed");
+        return;
+    }
+    if (p.cut) return endDelay ("The sound came on, so it wasn't timed");
+    engine.probe = nullptr;
+    engine.waitForAudio();
+
+    // Where the noise sits in what came back: the lag with the most in common, and how much of what was heard there is the noise.
+    const auto& play = p.play; const auto& heard = p.heard[0];
+    const int burst = d.burst, most = (int) heard.size() - burst;
+    double sent = 0;
+    for (int i = 0; i < burst; ++i) sent += (double) play[(size_t) i] * play[(size_t) i];
+    double best = 0, bestHeard = 0; int lag = -1;
+    for (int k = 0; k <= most; ++k)
+    {
+        double sum = 0;
+        for (int i = 0; i < burst; ++i) sum += (double) play[(size_t) i] * heard[(size_t) (i + k)];
+        if (sum > best) { best = sum; lag = k; }
+    }
+    if (lag >= 0) for (int i = 0; i < burst; ++i) bestHeard += (double) heard[(size_t) (i + lag)] * heard[(size_t) (i + lag)];
+    const double alike = lag < 0 || bestHeard <= 0 ? 0 : best / std::sqrt (sent * bestHeard);
+    const double backDb = 10 * std::log10 (bestHeard / juce::jmax (1e-12, sent) + 1e-12);
+    String why;
+    var found;
+    if (alike < 0.6 || backDb < -40)
+        why = "Nothing came back on channel " + String (d.ch + 1) + ". On the desk that channel's input has to be USB, with its Digital Send on Pre";
+    else
+        found = obj ({ { "ms", std::round (100000.0 * lag / d.rate) / 100 }, { "samples", lag }, { "ch", d.ch }, { "buffer", d.buffer }, { "rate", d.rate }, { "backDb", std::round (backDb * 10) / 10 } });
+    std::unique_ptr<DelayRun> old;
+    const juce::ScopedLock l (lock);
+    old = std::move (delaying);
+    if (! found.isVoid()) usbDelay = found;
+    usbSaid = why;
+    ++rev;
+}
+
+var Mixer::usbState() const
+{
+    auto o = usbDelay.isObject() ? usbDelay.clone() : obj ({});
+    put (o, "running", delaying != nullptr); put (o, "said", usbSaid);
+    return o;
 }
 
 // Sends a click through a second copy with the same settings and times it. The band doesn't hear it.
@@ -809,7 +911,7 @@ var Mixer::state()
     return obj ({ { "rev", rev.load() }, { "version", APP_VERSION }, { "host", host }, { "pretend", pretend }, { "sound", soundIsOn() }, { "inputs", in }, { "fx", fx }, { "mixes", mix }, { "main", stripVar (g.main, false) },
                   { "groups", groups }, { "scenes", sc }, { "sceneNow", sceneNow }, { "chains", ch }, { "card", c }, { "pc", pcSound.toVar() }, { "plugins", plugins.progress() }, { "bpm", engine.bpm.load() },
                   { "soloOut", engine.soloOut.load() }, { "undo", undos.empty() ? var() : var (undos.back().label) }, { "note", note },
-                  { "check", check ? var (true) : var() }, { "finds", finds.clone() }, { "learned", learned }, { "tape", tape.toVar() }, { "taping", obj ({ { "folder", tape.where().getFullPathName() }, { "inputs", tapeInputs }, { "main", tapeMain } }) }, { "phones", phonePort }, { "tune", tuneState() }, { "startsUp", startup::isOn() }, { "locked", locked }, { "claude", obj ({ { "may", claudeMay }, { "said", claudeSaid }, { "count", claudeCount } }) } });
+                  { "check", check ? var (true) : var() }, { "finds", finds.clone() }, { "learned", learned }, { "tape", tape.toVar() }, { "taping", obj ({ { "folder", tape.where().getFullPathName() }, { "inputs", tapeInputs }, { "main", tapeMain } }) }, { "phones", phonePort }, { "tune", tuneState() }, { "usb", usbState() }, { "startsUp", startup::isOn() }, { "locked", locked }, { "claude", obj ({ { "may", claudeMay }, { "said", claudeSaid }, { "count", claudeCount } }) } });
 }
 
 var Mixer::meters()
@@ -943,10 +1045,17 @@ var Mixer::act (const var& w)
                                     "recipe", "mine", "buildMix", "newKey", "phones", "learnedSend", "forgetMix" }.contains (what))) return fail ("The Plugin Host doesn't do that. The desk does the mixing");
     if (what.startsWith ("tune")) return actTune (w);
     if (tuning && ! juce::StringArray { "stop", "noted", "lock", "claude", "crash" }.contains (what)) return fail ("It's tuning a speaker. Wait for it to finish, or stop it");
+    if (what == "delay")
+    {
+        if (! host) return fail ("Only the Plugin Host times the USB delay");
+        const auto e = startDelay (id);
+        return e.isEmpty() ? good() : fail (e);
+    }
+    if (delaying && ! juce::StringArray { "stop", "noted", "lock", "crash" }.contains (what)) return fail ("It's timing the USB delay. That takes a second");
     if (const auto a = actAuto (w); ! a.isVoid()) return a;
     if (what == "stop" || what == "sound") soundBackBy = 0;
     if (what == "crash" && pretend) { juce::Thread::launch ([] { juce::Thread::sleep (200); volatile int* nowhere = nullptr; *nowhere = 1; }); return good(); }      // for the tests
-    if (what == "stop") { endTune ("STOP was pressed"); endSoundcheck ("STOP was pressed"); engine.sound.set (0, 0.05f); engine.tone = -2; ++rev; return good(); }
+    if (what == "stop") { endDelay ("STOP was pressed"); endTune ("STOP was pressed"); endSoundcheck ("STOP was pressed"); engine.sound.set (0, 0.05f); engine.tone = -2; ++rev; return good(); }
     if (what == "sound")
     {
         if (! engine.isRunning() && (bool) w["on"]) return fail ("The sound card isn't running. Look in Setup.");

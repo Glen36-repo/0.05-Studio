@@ -53,7 +53,13 @@ const sources = () => [...S.inputs, ...S.fx];
 const all = () => S.host ? S.inputs : [...S.inputs, ...S.fx, ...S.mixes, S.main];
 const byId = (id) => all().find((s) => s.id === id);
 const cls = (s) => s.id === 'main' ? 'm' : S.mixes.includes(s) ? 'o' : s.part;
-const cardMs = () => S.card.name ? S.card.inMs + S.card.outMs : 0;
+const saysMs = () => S.card.name ? S.card.inMs + S.card.outMs : 0;
+// The Plugin Host can time the trip to the desk and back. That counts once it's been done on this buffer.
+const timed = () => S.usb && S.usb.ms != null && S.card.name && S.usb.buffer === S.card.buffer && S.usb.rate === S.card.rate;
+const cardMs = () => timed() ? S.usb.ms : saysMs();
+const usbHtml = () => `<div class="row soft"><span>${timed() ? `Timed on channel ${S.usb.ch + 1}. The card says ${ms(saysMs())}` : 'What the sound card says, not timed yet'}</span></div>
+    ${S.usb.said ? `<div class="amber">${esc(S.usb.said)}.</div>` : ''}<button data-do="delay" ${S.usb.running || S.sound ? 'disabled' : ''}>${S.usb.running ? 'Timing\u2026' : 'Time the USB delay'}</button>
+    <span class="soft">Plays a short hiss down one rack\u2019s way back, with the sound off. On the desk that channel\u2019s input has to be USB with Digital Send on Pre. Leave it muted and out of Main: it still works.</span>`;
 const slowest = () => Math.max(0, ...S.inputs.map((s) => s.ms));
 const clock = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
 const signed = (v) => (v > 0.04 ? '+' : v < -0.04 ? '\u2212' : '') + Math.abs(v).toFixed(1);
@@ -238,7 +244,8 @@ const drawRacks = () => { const worst = cardMs() + slowest();
   <div class="row grow" style="align-items:stretch;gap:12px;min-height:0"><div class="strips">${S.inputs.map(rackStrip).join('') || '<div class="panel">No racks yet. Add one in Setup.</div>'}</div>
   <aside class="panel col" aria-label="Delay" style="width:300px;flex:none"><div class="row"><h2 class="grow">Delay</h2><b class="${speed(worst)}" style="font-size:24px">${ms(worst)}</b></div>
     <div class="bar" aria-hidden="true"><i style="width:${cardMs() / 0.2}%"></i><i style="width:${slowest() / 0.2}%"></i></div><div class="row soft"><span>USB, there and back</span><b class="end">${ms(cardMs())}</b></div><div class="row soft"><span>Plugins, slowest rack</span><b class="end">${ms(slowest())}</b></div>
-    <span class="soft"> The USB part is what the sound card says, not measured. Under 10 ms is fine in the PA, as long as the monitors stay on the dry channels.</span>
+    ${usbHtml()}
+    <span class="soft">Under 10 ms is fine in the PA, as long as the monitors stay on the dry channels.</span>
     <button data-do="tap">Tap ${Math.round(S.bpm)}</button>
     <span class="soft" style="margin-top:auto">DRY sends that channel back without its plugins. If this program stops, Auto Mix Live (with Control on) puts the channels\u2019 own strips back in Main. If the whole PC stops, do that on the desk.</span></aside></div>`;
 };
@@ -673,7 +680,7 @@ const DO = {
   bringUp: async () => { if (await sure('Bring the faders up?', 'Every fader that\u2019s down goes to \u221212. If the sound is on, the band will hear it.', 'Bring them up')) act('bringUp'); },
   record: async () => { if (M?.tape.recording) return act('record', { on: false }); await act('record', { on: true }); await meters(); draw(); },
   play: async (b) => { const r = await act('play', { id: b.dataset.id }); if (r.ok) { await meters(); draw(); } }, stopPlay: async () => { await act('stopPlay'); await meters(); draw(); },
-  deleteTake: async (b) => { const x = S.tape.find((t) => t.id === b.dataset.id); if (await sure(`Delete ${x.name}?`, 'It goes to the recycle bin.', 'Delete')) act('deleteTake', { id: x.id }); }, measure: () => { say('Checking\u2026'); return act('measure', { id: rack }); },
+  deleteTake: async (b) => { const x = S.tape.find((t) => t.id === b.dataset.id); if (await sure(`Delete ${x.name}?`, 'It goes to the recycle bin.', 'Delete')) act('deleteTake', { id: x.id }); }, measure: () => { say('Checking\u2026'); return act('measure', { id: rack }); }, delay: () => act('delay', {}),
   saveChain: async () => { const name = await askName('Save this chain', byId(rack).name + ' live'); if (name) act('saveChain', { id: rack, name }); },
   loadChain: async () => { const name = await choose('Load a chain', S.chains.map((c) => [c.name, `${c.name} (${c.plugins.join(', ')})`]), 'Load it'); if (name) act('loadChain', { id: rack, name }); },
   copyChain: async () => { const to = await choose('Copy these plugins to', all().filter((s) => s.id !== rack).map((s) => [s.id, s.name + (s.plugins.length ? ', replaces its plugins' : '')]), 'Copy'); if (to) act('copyChain', { id: rack, to }); },

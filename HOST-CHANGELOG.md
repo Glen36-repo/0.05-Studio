@@ -1,5 +1,8 @@
 # Plugin Host changes
 
+## 0.6.0 (unreleased)
+- **Time the USB delay** (Glen, 29/12/2026), on Racks. With the sound off it plays a tenth of a second of quiet hiss down one rack's way back and times it coming back from the desk. The Delay figures then use that, not what the sound card claims. On the desk that channel's input has to be USB with its Digital Send on Pre; it can stay muted and out of Main. The separate test program did this before, and Windows Defender wouldn't let it run.
+
 ## 0.5.0 (unreleased)
 - **Auto Mix Live 0.9.0 works the desk side of the racks** (Glen, 28/12/2026): its Plugins button swaps a channel for its way back in Main, and goes back to dry if this program stops. Nothing changed in here but the words: Setup's "On the desk" steps now leave each channel as it is and have the way back start out of Main, with its effect sends off.
 
