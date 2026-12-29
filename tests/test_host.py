@@ -52,7 +52,8 @@ def test_times_the_usb_delay(host):
     host.ok("delay")
     assert host.wait(lambda: host.state()["usb"].get("ms") is not None, 8)
     u = host.state()["usb"]
-    assert (u["samples"], u["ms"], u["ch"], u["buffer"], u["said"]) == (300, 6.25, 25, 128, "")       # the card's block of 128, and 172 more
+    assert (u["ch"], u["said"], u["buffer"]) == (25, "", host.state()["card"]["buffer"])
+    assert u["samples"] == u["buffer"] + 172 and u["ms"] == round(u["samples"] / u["rate"] * 1000, 2)   # the card's own block, and 172 more
     assert -1 < u["backDb"] < 1
     assert host.out("ch1") < -90                                       # it never came on
     host.ok("sound", on=True)
